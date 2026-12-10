@@ -44,6 +44,7 @@ import { ImbalanceWatcher, imbalanceConfigFromEnv } from "./watch/imbalanceWatch
 import { describeGap, describeStats, fmtPrice } from "./analysis/imbalance.js";
 import { analyzeBand, formatBand, DEFAULT_BAND_PARAMS, type BandParams } from "./analysis/band.js";
 import { upDownTrades, upDownStats, formatUpDown, thirdsOf, DEFAULT_UPDOWN_PARAMS } from "./analysis/updown.js";
+import { vaTrades, formatVa, DEFAULT_VA_PARAMS } from "./analysis/vaBreakout.js";
 import { FadeReviewLog } from "./watch/fadeReview.js";
 import {
   readStage, SandwichLog, sandwichOutcome, stageLine, summarizeSandwiches,
@@ -1233,6 +1234,28 @@ async function cmdUpDown(flags: Map<string, string>): Promise<void> {
   }
 }
 
+/**
+ * 4h value-area breakout settled at the next session boundary (Asia 00:00 UTC,
+ * London open, NY open, NY close). Scores follow and fade, with 30m/60m controls.
+ *   vabreak [--days 540] [--skip-days N] [--target BTCUSDT,ETHUSDT] [--bins 24]
+ */
+async function cmdVaBreak(flags: Map<string, string>): Promise<void> {
+  const cfg = loadConfig();
+  const targets = (flags.get("target") ?? "BTCUSDT,ETHUSDT").toUpperCase().split(",").filter((x) => x.length > 0);
+  const days = Number(flags.get("days") ?? 540);
+  const count = Math.ceil((days * 1440) / 5);
+  const breakeven = 1 / cfg.payout;
+  const end = Date.now() - Number(flags.get("skip-days") ?? 0) * 86_400_000;
+  const params = { ...DEFAULT_VA_PARAMS, bins: Number(flags.get("bins") ?? DEFAULT_VA_PARAMS.bins) };
+  for (const symbol of targets) {
+    console.error(`[vabreak] fetching ${count} × 5m bars for ${symbol}…`);
+    const candles = await fetchHistory({ symbol, interval: "5m", count, endTime: end });
+    const first = candles[0]?.openTime ?? 0;
+    console.log(`\nperiod ${new Date(first).toISOString().slice(0, 10)} → ${new Date(end).toISOString().slice(0, 10)} · payout ${cfg.payout}×`);
+    console.log(formatVa(symbol, vaTrades(candles, params), breakeven));
+  }
+}
+
 async function cmdBand(flags: Map<string, string>): Promise<void> {
   const cfg = loadConfig();
   const lead = (flags.get("lead") ?? cfg.signalSymbol ?? "COREUSDT").toUpperCase();
@@ -1592,6 +1615,9 @@ async function main(): Promise<void> {
       break;
     case "updown":
       await cmdUpDown(flags);
+      break;
+    case "vabreak":
+      await cmdVaBreak(flags);
       break;
     case "pivotfollow":
       await cmdPivotFollow(flags);

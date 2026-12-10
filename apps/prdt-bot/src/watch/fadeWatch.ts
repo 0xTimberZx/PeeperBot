@@ -18,6 +18,7 @@ import { AlertDispatcher, type Alert } from "../alerts.js";
 import { DEFAULT_FADE_PARAMS, type FadeParams } from "../analysis/fade.js";
 import { bandAt, DEFAULT_BAND_PARAMS, type BandParams } from "../analysis/band.js";
 import { wilsonLower } from "../analysis/leadLag.js";
+import { vaBreakSignal } from "../analysis/vaBreakout.js";
 import type { Dir } from "../analysis/prdtJournal.js";
 import { FadeOutcomeLog, callKey, handleReplies, latestOutcomes, TelegramError, type TelegramInbox } from "./fadeReplies.js";
 import { FadeReviewLog, formatReviewMessage, reviewFadeCall } from "./fadeReview.js";
@@ -355,6 +356,14 @@ export interface ShadowRule {
    * strike is the window's open price. Absent = any close.
    */
   alignMin?: number;
+  /**
+   * A rule that reads only the target's own bars (no lead). When set, the lead
+   * is not fetched; `params.holdBars` is still the hold. Each bet direction is
+   * tracked as its own position, so an up and a down setup can overlap.
+   */
+  signal?: (target: readonly Candle[], now: number) => FadeSignal | null;
+  /** 5m bars of the target the `signal` rule needs. */
+  targetBars?: number;
 }
 
 export interface FadeWatchConfig {
@@ -583,16 +592,22 @@ export class FadeWatcher {
     const expectedClose = Math.floor(now / this.barMs) * this.barMs - 1;
     let logged = 0;
     for (const rule of this.cfg.shadowRules) {
-      const lead = await this.fetch(rule.lead, this.cfg.interval, rule.params.windowBars + 4);
-      if (!lead.some((c) => c.closeTime === expectedClose)) {
+      const own = rule.signal;
+      const lead = own === undefined ? await this.fetch(rule.lead, this.cfg.interval, rule.params.windowBars + 4) : [];
+      if (own === undefined && !lead.some((c) => c.closeTime === expectedClose)) {
         continue;
       }
       const holdMs = rule.params.holdBars * this.barMs;
-      for (const [symbol, candles] of targets) {
-        const sig = evaluateFadeSignal(lead, candles, rule.params, now);
+      for (const [symbol, given] of targets) {
+        let candles = given;
+        if (own !== undefined && rule.targetBars !== undefined && given.length < rule.targetBars) {
+          candles = await this.fetch(symbol, this.cfg.interval, rule.targetBars);
+        }
+        if (own !== undefined && !candles.some((c) => c.closeTime === expectedClose)) continue;
+        const sig = own === undefined ? evaluateFadeSignal(lead, candles, rule.params, now) : own(candles, now);
         if (sig === null) continue;
         if (rule.alignMin !== undefined && (sig.barClose + 1) % (rule.alignMin * 60_000) !== 0) continue;
-        const key = `${rule.id}:${symbol}`;
+        const key = own === undefined ? `${rule.id}:${symbol}` : `${rule.id}:${symbol}:${sig.bet}`;
         if ((this.state.handled[key] ?? 0) >= sig.barClose) continue;
         this.state.handled[key] = sig.barClose;
         if (sig.barClose < (this.state.openUntil[key] ?? 0)) continue;
@@ -1056,6 +1071,38 @@ export const POLYMARKET_HOURLY_SHADOW: ShadowRule = {
   alignMin: 60,
 };
 
+/**
+ * 4h value-area fade, 30m. The previous complete 4h UTC range's 5m volume
+ * profile (24 bins, 70% value area); the first 5m close above VAH in the
+ * current range → bet DOWN, the first close below VAL → bet UP, held 30m.
+ * Backtest, OKX 5m, recent 540 days / the 540 before (flat = loss):
+ * BTC breakout 56.6 / 54.5%, breakdown 54.1 / 55.6%; ETH breakout 57.1 /
+ * 55.0%, breakdown 56.1 / 56.1%. 23 of 24 thirds above 52.6%. About 15
+ * setups a day across BTC and ETH. Tracked in shadow before it may alert.
+ * In the journal, leadPct = distance from the POC and ownPct = distance past
+ * the broken edge (VAH or VAL).
+ */
+export const VA_FADE_30M_SHADOW: ShadowRule = {
+  id: "va30",
+  label: "4h value-area fade (30m)",
+  lead: "VA4H",
+  params: { ...DEFAULT_FADE_PARAMS, holdBars: 6 },
+  backtest: { BTCUSDT: 0.552, ETHUSDT: 0.561 },
+  targetBars: 100,
+  signal: (target, now) => {
+    const v = vaBreakSignal(target, now);
+    if (v === null) return null;
+    const edge = v.side === "breakout" ? v.profile.vah : v.profile.val;
+    return {
+      barClose: v.barClose,
+      bet: v.side === "breakout" ? "DOWN" : "UP",
+      leadPct: v.close / v.profile.poc - 1,
+      ownPct: v.close / edge - 1,
+      signalClose: v.close,
+    };
+  },
+};
+
 /** Build the watcher config from env, with the backtested defaults. */
 export function fadeWatchConfigFromEnv(opts: { lead: string; breakeven: number }): FadeWatchConfig {
   const raw = (name: string): string | undefined => {
@@ -1093,7 +1140,7 @@ export function fadeWatchConfigFromEnv(opts: { lead: string; breakeven: number }
     autoMissAfterMin: num("FADE_AUTO_MISS_MIN", 120),
     againstPct: num("FADE_AGAINST_PCT", 0.3) / 100,
     // FADE_SHADOW=off disables the shadow rules.
-    shadowRules: (raw("FADE_SHADOW") ?? "on").toLowerCase() === "off" ? [] : [ARB_15M_SHADOW, POLYMARKET_HOURLY_SHADOW],
+    shadowRules: (raw("FADE_SHADOW") ?? "on").toLowerCase() === "off" ? [] : [ARB_15M_SHADOW, POLYMARKET_HOURLY_SHADOW, VA_FADE_30M_SHADOW],
     shadowJournalPath: raw("FADE_SHADOW_PATH") ?? "./data/fade-shadow.jsonl",
     // Confident once 50 calls have settled and the last 50 win ≥ 55%; back to
     // skeptical when they fall below breakeven.

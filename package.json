@@ -27,6 +27,7 @@
     "bot:imbalance": "npm run imbalance --workspace=apps/prdt-bot --",
     "bot:band": "npm run band --workspace=apps/prdt-bot --",
     "bot:updown": "npm run updown --workspace=apps/prdt-bot --",
+    "bot:vabreak": "npm run vabreak --workspace=apps/prdt-bot --",
     "bot:log": "npm run log --workspace=apps/prdt-bot --",
     "bot:autopsy": "npm run autopsy --workspace=apps/prdt-bot --",
     "bot:follow": "npm run follow --workspace=apps/prdt-bot --",
