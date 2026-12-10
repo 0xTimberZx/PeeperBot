@@ -244,3 +244,35 @@ export function formatVa(symbol: string, trades: readonly VaTrade[], be: number)
   lines.push("", "A side counts only if FOLLOW or FADE clears breakeven at the 95% floor and holds in every third.", "═══════════════════════════════════");
   return lines.join("\n");
 }
+
+export interface VaBreakSignal {
+  /** Close time (ms) of the 5m bar that broke out = entry. */
+  barClose: number;
+  side: Side;
+  /** That bar's close = strike. */
+  close: number;
+  profile: Profile;
+}
+
+/**
+ * Live version of the trigger in `vaTrades`: is the most recent bar closed
+ * before `now` the FIRST close above VAH (breakout) or below VAL (breakdown)
+ * in the current 4h range, against the previous complete 4h range's profile?
+ * Needs up to 96 5m bars (previous range + current range so far).
+ */
+export function vaBreakSignal(candles: readonly Candle[], now: number, p: VaParams = DEFAULT_VA_PARAMS): VaBreakSignal | null {
+  const bars = candles.filter((c) => c.openTime + BAR <= now).slice().sort((a, b) => a.openTime - b.openTime);
+  const last = bars[bars.length - 1];
+  if (last === undefined) return null;
+  const r = Math.floor(last.openTime / RANGE) * RANGE;
+  const prev = bars.filter((c) => c.openTime >= r - RANGE && c.openTime < r);
+  if (prev.length !== RANGE / BAR || prev[prev.length - 1]!.openTime - prev[0]!.openTime !== RANGE - BAR) return null;
+  const profile = volumeProfile(prev, p.bins, p.valueArea);
+  if (profile === null) return null;
+  const sideOf = (c: Candle): Side | null => (c.close > profile.vah ? "breakout" : c.close < profile.val ? "breakdown" : null);
+  const side = sideOf(last);
+  if (side === null) return null;
+  // Only the first break of each side in this range.
+  if (bars.some((c) => c.openTime >= r && c.openTime < last.openTime && sideOf(c) === side)) return null;
+  return { barClose: last.openTime + BAR - 1, side, close: last.close, profile };
+}

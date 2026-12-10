@@ -721,6 +721,39 @@ describe("POLYMARKET_HOURLY_SHADOW", () => {
   it("ships enabled with the backtested hourly shape", async () => {
     const { POLYMARKET_HOURLY_SHADOW, fadeWatchConfigFromEnv } = await import("./fadeWatch.js");
     expect(POLYMARKET_HOURLY_SHADOW).toMatchObject({ alignMin: 60, params: { windowBars: 6, holdBars: 12 } });
-    expect(fadeWatchConfigFromEnv({ lead: "COREUSDT", breakeven: 0.526 }).shadowRules.map((r) => r.id)).toEqual(["arb15", "pmhour"]);
+    expect(fadeWatchConfigFromEnv({ lead: "COREUSDT", breakeven: 0.526 }).shadowRules.map((r) => r.id)).toEqual(["arb15", "pmhour", "va30"]);
+  });
+});
+
+describe("VA_FADE_30M_SHADOW", () => {
+  it("logs a fade of each value-area break, no lead fetched, up and down tracked apart", async () => {
+    const { mkdtempSync, readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const { VA_FADE_30M_SHADOW } = await import("./fadeWatch.js");
+    const dir = mkdtempSync(join(tmpdir(), "va30-"));
+    const H4 = 4 * 3_600_000;
+    const b = (openTime: number, close: number, lo = close - 0.1, hi = close + 0.1): Candle => ({ openTime, open: close, high: hi, low: lo, close, volume: 10, closeTime: openTime + BAR - 1 });
+    const prev = Array.from({ length: 48 }, (_, i) => b(i * BAR, 100, 99, 101));
+    let btc = [...prev, b(H4, 102)];
+    const fetched: string[] = [];
+    const w = new FadeWatcher(
+      { lead: "COREUSDT", targets: ["BTCUSDT"], interval: "5m", params: P, maxLateSec: 120, wakeOffsetSec: 3, statePath: null,
+        journalPath: null, outcomesPath: null, reviewsPath: null, backtestBlowoutRate: {}, backtest: {}, breakeven: 0.526, autoMissAfterMin: 120, againstPct: 0,
+        shadowRules: [VA_FADE_30M_SHADOW], shadowJournalPath: join(dir, "s.jsonl"), confidence: { window: 50, minSettled: 50, upAt: 0.55, downBelow: 0.526 },
+        sandwich: { enabled: false, dipPct: 0.002, withinMin: 15 }, sandwichesPath: null, confirm: null, nyOpenCaution: false },
+      new AlertDispatcher([]),
+      async (s) => { fetched.push(s); return btc; }
+    );
+    // The watcher only hands over a few bars; the rule fetches the 100 it needs.
+    await w.evaluateShadow(H4 + BAR + 4000, new Map([["BTCUSDT", btc.slice(-3)]]));
+    btc = [...btc, b(H4 + BAR, 97)]; // breakdown 5m later, while the DOWN bet is still open
+    await w.evaluateShadow(H4 + 2 * BAR + 4000, new Map([["BTCUSDT", btc.slice(-3)]]));
+    expect(fetched).toEqual(["BTCUSDT", "BTCUSDT"]);
+    const lines = readFileSync(join(dir, "s.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(lines).toEqual([
+      expect.objectContaining({ rule: "va30", bet: "DOWN", holdMin: 30, signalClose: 102 }),
+      expect.objectContaining({ rule: "va30", bet: "UP", holdMin: 30, signalClose: 97 }),
+    ]);
   });
 });

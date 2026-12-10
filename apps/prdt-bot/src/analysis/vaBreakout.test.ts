@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { volumeProfile, boundaryAt, vaTrades, bucket, formatVa, DEFAULT_VA_PARAMS } from "./vaBreakout.js";
+import { volumeProfile, boundaryAt, vaTrades, vaBreakSignal, bucket, formatVa, DEFAULT_VA_PARAMS } from "./vaBreakout.js";
 import type { Candle } from "../feed/binance.js";
 
 const BAR = 300_000;
@@ -63,5 +63,29 @@ describe("value-area break trades", () => {
     const text = formatVa("BTCUSDT", t, 0.526);
     expect(text).toContain("BREAKDOWN (close below VAL)");
     expect(text).toContain("fade 30m by third");
+  });
+});
+
+describe("live value-area break signal", () => {
+  const H4 = 4 * 3_600_000;
+  // Previous 4h range: 48 bars around 100. Current range starts at H4.
+  const prev = Array.from({ length: 48 }, (_, i) => bar(i * BAR, 99, 101, 100, 10));
+  const at = (k: number, close: number) => bar(H4 + k * BAR, close - 0.1, close + 0.1, close);
+
+  it("fires on the first close above VAH in the range, and only the first", () => {
+    const cs = [...prev, at(0, 100), at(1, 102)];
+    const s = vaBreakSignal(cs, H4 + 2 * BAR + 3000)!;
+    expect(s).toMatchObject({ side: "breakout", close: 102, barClose: H4 + 2 * BAR - 1 });
+    expect(s.profile.vah).toBeLessThan(102);
+    // A second close above VAH in the same range is not a new setup.
+    expect(vaBreakSignal([...cs, at(2, 103)], H4 + 3 * BAR + 3000)).toBeNull();
+    // A breakdown is its own first.
+    expect(vaBreakSignal([...cs, at(2, 97)], H4 + 3 * BAR + 3000)).toMatchObject({ side: "breakdown" });
+  });
+
+  it("ignores a still-forming bar, closes inside the value area, and an incomplete previous range", () => {
+    expect(vaBreakSignal([...prev, at(0, 102)], H4 + 2 * 60_000)).toBeNull(); // bar not closed yet
+    expect(vaBreakSignal([...prev, at(0, 100)], H4 + BAR + 3000)).toBeNull();
+    expect(vaBreakSignal([...prev.slice(1), at(0, 102)], H4 + BAR + 3000)).toBeNull();
   });
 });
