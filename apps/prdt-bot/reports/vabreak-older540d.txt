@@ -1,0 +1,60 @@
+[vabreak] fetching 155520 × 5m bars for BTCUSDT…
+
+period 2023-12-26 → 2025-06-18 · payout 1.9×
+═══════ 4h value-area break → next session boundary · BTCUSDT ═══════
+breakeven 52.6% · 3351 trades
+
+BREAKOUT (close above VAH)
+  all, to next boundary      FOLLOW 51.3% (floor 48.9%, n=1743)            FADE 48.7% (floor 46.4%, n=1743)
+    settle at asia           FOLLOW 50.9% (floor 46.3%, n=462)             FADE 49.1% (floor 44.6%, n=462)
+    settle at london         FOLLOW 49.9% (floor 45.3%, n=447)             FADE 50.1% (floor 45.5%, n=447)
+    settle at nyopen         FOLLOW 52.1% (floor 47.6%, n=476)             FADE 47.9% (floor 43.4%, n=476)
+    settle at nyclose        FOLLOW 52.5% (floor 47.3%, n=358)             FADE 47.5% (floor 42.4%, n=358)
+  control: fixed 30m         FOLLOW 45.6% (floor 43.3%, n=1743)
+  control: fixed 60m         FOLLOW 46.9% (floor 44.6%, n=1743)
+  by third (old / mid / new), FOLLOW: 49.7% n=581 / 54.3% n=578 / 49.8% n=584
+  median hold 235 min
+
+BREAKDOWN (close below VAL)
+  all, to next boundary      FOLLOW 45.6% (floor 43.2%, n=1608)            FADE 54.3% (floor 51.8%, n=1608) unproven
+    settle at asia           FOLLOW 39.6% (floor 35.0%, n=422)             FADE 60.2% (floor 55.4%, n=422) EDGE
+    settle at london         FOLLOW 45.5% (floor 40.7%, n=411)             FADE 54.5% (floor 49.7%, n=411) unproven
+    settle at nyopen         FOLLOW 47.3% (floor 42.7%, n=431)             FADE 52.7% (floor 48.0%, n=431) unproven
+    settle at nyclose        FOLLOW 51.2% (floor 45.9%, n=344)             FADE 48.8% (floor 43.6%, n=344)
+  control: fixed 30m         FOLLOW 43.4% (floor 41.0%, n=1608)
+  control: fixed 60m         FOLLOW 46.0% (floor 43.6%, n=1608)
+  by third (old / mid / new), FOLLOW: 44.7% n=530 / 44.2% n=548 / 48.1% n=530
+  median hold 235 min
+
+A side counts only if FOLLOW or FADE clears breakeven at the 95% floor and holds in every third.
+═══════════════════════════════════
+[vabreak] fetching 155520 × 5m bars for ETHUSDT…
+
+period 2023-12-26 → 2025-06-18 · payout 1.9×
+═══════ 4h value-area break → next session boundary · ETHUSDT ═══════
+breakeven 52.6% · 3274 trades
+
+BREAKOUT (close above VAH)
+  all, to next boundary      FOLLOW 50.1% (floor 47.8%, n=1675)            FADE 49.9% (floor 47.5%, n=1675)
+    settle at asia           FOLLOW 51.3% (floor 46.7%, n=456)             FADE 48.7% (floor 44.1%, n=456)
+    settle at london         FOLLOW 51.5% (floor 46.8%, n=447)             FADE 48.5% (floor 43.9%, n=447)
+    settle at nyopen         FOLLOW 48.9% (floor 44.3%, n=454)             FADE 51.1% (floor 46.5%, n=454)
+    settle at nyclose        FOLLOW 48.4% (floor 43.0%, n=318)             FADE 51.6% (floor 46.1%, n=318)
+  control: fixed 30m         FOLLOW 44.8% (floor 42.5%, n=1675)
+  control: fixed 60m         FOLLOW 47.6% (floor 45.3%, n=1675)
+  by third (old / mid / new), FOLLOW: 48.1% n=574 / 52.6% n=551 / 49.8% n=550
+  median hold 235 min
+
+BREAKDOWN (close below VAL)
+  all, to next boundary      FOLLOW 47.2% (floor 44.7%, n=1599)            FADE 52.8% (floor 50.4%, n=1599) unproven
+    settle at asia           FOLLOW 45.0% (floor 40.2%, n=407)             FADE 55.0% (floor 50.2%, n=407) unproven
+    settle at london         FOLLOW 46.2% (floor 41.4%, n=405)             FADE 53.8% (floor 49.0%, n=405) unproven
+    settle at nyopen         FOLLOW 50.2% (floor 45.5%, n=424)             FADE 49.8% (floor 45.0%, n=424)
+    settle at nyclose        FOLLOW 47.1% (floor 42.0%, n=363)             FADE 52.9% (floor 47.8%, n=363) unproven
+  control: fixed 30m         FOLLOW 43.9% (floor 41.5%, n=1599)
+  control: fixed 60m         FOLLOW 45.0% (floor 42.5%, n=1599)
+  by third (old / mid / new), FOLLOW: 45.2% n=527 / 45.6% n=551 / 50.9% n=521
+  median hold 235 min
+
+A side counts only if FOLLOW or FADE clears breakeven at the 95% floor and holds in every third.
+═══════════════════════════════════
