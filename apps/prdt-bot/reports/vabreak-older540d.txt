@@ -2,7 +2,7 @@
 
 period 2023-12-26 → 2025-06-18 · payout 1.9×
 ═══════ 4h value-area break → next session boundary · BTCUSDT ═══════
-breakeven 52.6% · 3351 trades
+breakeven 52.6% · 3891 trades
 
 BREAKOUT (close above VAH)
   all, to next boundary      FOLLOW 51.3% (floor 48.9%, n=1743)            FADE 48.7% (floor 46.4%, n=1743)
@@ -10,9 +10,14 @@ BREAKOUT (close above VAH)
     settle at london         FOLLOW 49.9% (floor 45.3%, n=447)             FADE 50.1% (floor 45.5%, n=447)
     settle at nyopen         FOLLOW 52.1% (floor 47.6%, n=476)             FADE 47.9% (floor 43.4%, n=476)
     settle at nyclose        FOLLOW 52.5% (floor 47.3%, n=358)             FADE 47.5% (floor 42.4%, n=358)
-  control: fixed 30m         FOLLOW 45.6% (floor 43.3%, n=1743)
-  control: fixed 60m         FOLLOW 46.9% (floor 44.6%, n=1743)
-  by third (old / mid / new), FOLLOW: 49.7% n=581 / 54.3% n=578 / 49.8% n=584
+  FIXED-HOLD FADE (every break, 2013):
+    fade 15m                 54.4% (floor 52.3%, n=2013) unproven
+    fade 30m                 54.5% (floor 52.3%, n=2013) unproven
+    fade 60m                 53.8% (floor 51.7%, n=2013) unproven
+    fade 30m by third (old / mid / new): 55.2% (floor 51.5%) n=681 / 53.5% (floor 49.7%) n=667 / 54.7% (floor 50.9%) n=665
+    fade 15m by third (old / mid / new): 56.2% (floor 52.5%) n=681 / 53.4% (floor 49.6%) n=667 / 53.7% (floor 49.9%) n=665
+    for reference, follow 30m 45.4% (floor 43.2%, n=2013) · follow 60m 46.2% (floor 44.0%, n=2013)
+  by third (old / mid / new), FOLLOW to boundary: 49.7% n=581 / 54.3% n=578 / 49.8% n=584
   median hold 235 min
 
 BREAKDOWN (close below VAL)
@@ -21,9 +26,14 @@ BREAKDOWN (close below VAL)
     settle at london         FOLLOW 45.5% (floor 40.7%, n=411)             FADE 54.5% (floor 49.7%, n=411) unproven
     settle at nyopen         FOLLOW 47.3% (floor 42.7%, n=431)             FADE 52.7% (floor 48.0%, n=431) unproven
     settle at nyclose        FOLLOW 51.2% (floor 45.9%, n=344)             FADE 48.8% (floor 43.6%, n=344)
-  control: fixed 30m         FOLLOW 43.4% (floor 41.0%, n=1608)
-  control: fixed 60m         FOLLOW 46.0% (floor 43.6%, n=1608)
-  by third (old / mid / new), FOLLOW: 44.7% n=530 / 44.2% n=548 / 48.1% n=530
+  FIXED-HOLD FADE (every break, 1878):
+    fade 15m                 55.4% (floor 53.2%, n=1878) EDGE
+    fade 30m                 55.6% (floor 53.4%, n=1878) EDGE
+    fade 60m                 53.7% (floor 51.5%, n=1878) unproven
+    fade 30m by third (old / mid / new): 57.8% (floor 53.9%) n=612 / 55.1% (floor 51.2%) n=626 / 54.1% (floor 50.2%) n=640
+    fade 15m by third (old / mid / new): 56.7% (floor 52.7%) n=612 / 57.8% (floor 53.9%) n=626 / 51.9% (floor 48.0%) n=640
+    for reference, follow 30m 44.3% (floor 42.1%, n=1878) · follow 60m 46.2% (floor 43.9%, n=1878)
+  by third (old / mid / new), FOLLOW to boundary: 44.7% n=530 / 44.2% n=548 / 48.1% n=530
   median hold 235 min
 
 A side counts only if FOLLOW or FADE clears breakeven at the 95% floor and holds in every third.
@@ -32,7 +42,7 @@ A side counts only if FOLLOW or FADE clears breakeven at the 95% floor and holds
 
 period 2023-12-26 → 2025-06-18 · payout 1.9×
 ═══════ 4h value-area break → next session boundary · ETHUSDT ═══════
-breakeven 52.6% · 3274 trades
+breakeven 52.6% · 3817 trades
 
 BREAKOUT (close above VAH)
   all, to next boundary      FOLLOW 50.1% (floor 47.8%, n=1675)            FADE 49.9% (floor 47.5%, n=1675)
@@ -40,9 +50,14 @@ BREAKOUT (close above VAH)
     settle at london         FOLLOW 51.5% (floor 46.8%, n=447)             FADE 48.5% (floor 43.9%, n=447)
     settle at nyopen         FOLLOW 48.9% (floor 44.3%, n=454)             FADE 51.1% (floor 46.5%, n=454)
     settle at nyclose        FOLLOW 48.4% (floor 43.0%, n=318)             FADE 51.6% (floor 46.1%, n=318)
-  control: fixed 30m         FOLLOW 44.8% (floor 42.5%, n=1675)
-  control: fixed 60m         FOLLOW 47.6% (floor 45.3%, n=1675)
-  by third (old / mid / new), FOLLOW: 48.1% n=574 / 52.6% n=551 / 49.8% n=550
+  FIXED-HOLD FADE (every break, 1946):
+    fade 15m                 56.0% (floor 53.8%, n=1946) EDGE
+    fade 30m                 55.0% (floor 52.8%, n=1946) EDGE
+    fade 60m                 52.5% (floor 50.2%, n=1946)
+    fade 30m by third (old / mid / new): 57.4% (floor 53.7%) n=674 / 53.5% (floor 49.6%) n=637 / 54.0% (floor 50.1%) n=635
+    fade 15m by third (old / mid / new): 55.6% (floor 51.9%) n=674 / 56.4% (floor 52.5%) n=637 / 56.1% (floor 52.2%) n=635
+    for reference, follow 30m 45.0% (floor 42.8%, n=1946) · follow 60m 47.5% (floor 45.3%, n=1946)
+  by third (old / mid / new), FOLLOW to boundary: 48.1% n=574 / 52.6% n=551 / 49.8% n=550
   median hold 235 min
 
 BREAKDOWN (close below VAL)
@@ -51,9 +66,14 @@ BREAKDOWN (close below VAL)
     settle at london         FOLLOW 46.2% (floor 41.4%, n=405)             FADE 53.8% (floor 49.0%, n=405) unproven
     settle at nyopen         FOLLOW 50.2% (floor 45.5%, n=424)             FADE 49.8% (floor 45.0%, n=424)
     settle at nyclose        FOLLOW 47.1% (floor 42.0%, n=363)             FADE 52.9% (floor 47.8%, n=363) unproven
-  control: fixed 30m         FOLLOW 43.9% (floor 41.5%, n=1599)
-  control: fixed 60m         FOLLOW 45.0% (floor 42.5%, n=1599)
-  by third (old / mid / new), FOLLOW: 45.2% n=527 / 45.6% n=551 / 50.9% n=521
+  FIXED-HOLD FADE (every break, 1871):
+    fade 15m                 55.6% (floor 53.4%, n=1871) EDGE
+    fade 30m                 56.1% (floor 53.8%, n=1871) EDGE
+    fade 60m                 55.0% (floor 52.7%, n=1871) EDGE
+    fade 30m by third (old / mid / new): 55.9% (floor 51.9%) n=608 / 59.4% (floor 55.6%) n=636 / 52.8% (floor 48.9%) n=627
+    fade 15m by third (old / mid / new): 56.9% (floor 52.9%) n=608 / 57.2% (floor 53.4%) n=636 / 52.8% (floor 48.9%) n=627
+    for reference, follow 30m 43.9% (floor 41.7%, n=1871) · follow 60m 45.0% (floor 42.8%, n=1871)
+  by third (old / mid / new), FOLLOW to boundary: 45.2% n=527 / 45.6% n=551 / 50.9% n=521
   median hold 235 min
 
 A side counts only if FOLLOW or FADE clears breakeven at the 95% floor and holds in every third.
