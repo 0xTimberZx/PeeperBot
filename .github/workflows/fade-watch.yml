@@ -206,7 +206,8 @@ jobs:
         env:
           FEED_SOURCE: okx
           FEED_FALLBACKS: bybit
-        run: npm run fadewatch --workspace=apps/prdt-bot -- --report
+        # --shadow adds the shadow rules (arb15, pmhour, va30) to the log; still never alerted.
+        run: npm run fadewatch --workspace=apps/prdt-bot -- --report --shadow
       - name: Save latch + journal
         if: always()
         uses: actions/cache/save@v4
