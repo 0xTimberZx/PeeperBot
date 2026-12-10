@@ -45,6 +45,14 @@ describe("value-area break trades", () => {
     expect(t).toHaveLength(1);
     expect(t[0]).toMatchObject({ side: "breakout", session: "nyclose", holdMin: 55, followWon: true, fadeWon: false });
     expect(t[0]!.follow30).toBe(true);
+    expect(t[0]).toMatchObject({ fade15: false, fade30: false, fade60: false });
+  });
+
+  it("scores the fixed-hold fade on its own, with a flat settle as a loss for both sides", () => {
+    // Breakdown to 99, back to 99.6 within 15m, then exactly flat at 99 by 60m.
+    const closes = [99, 99.3, 99.5, 99.6, 99.6, 99.6, 99.6, ...Array.from({ length: 5 }, () => 99.2), 99, ...Array.from({ length: 60 }, () => 99)];
+    const t = vaTrades([...range, ...after(closes)], DEFAULT_VA_PARAMS);
+    expect(t[0]).toMatchObject({ side: "breakdown", fade15: true, fade30: true, fade60: false, follow60: false });
   });
 
   it("scores a failed breakdown as a FADE win, and formats the report", () => {
@@ -52,6 +60,8 @@ describe("value-area break trades", () => {
     const t = vaTrades([...range, ...after(closes)], DEFAULT_VA_PARAMS);
     expect(t[0]).toMatchObject({ side: "breakdown", followWon: false, fadeWon: true });
     expect(bucket(t.map((x) => x.fadeWon))).toMatchObject({ n: 1, wins: 1 });
-    expect(formatVa("BTCUSDT", t, 0.526)).toContain("BREAKDOWN (close below VAL)");
+    const text = formatVa("BTCUSDT", t, 0.526);
+    expect(text).toContain("BREAKDOWN (close below VAL)");
+    expect(text).toContain("fade 30m by third");
   });
 });

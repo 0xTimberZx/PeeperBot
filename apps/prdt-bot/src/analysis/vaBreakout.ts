@@ -101,17 +101,22 @@ export type Side = "breakout" | "breakdown";
 export interface VaTrade {
   time: number; // entry = close time of the breaking bar
   side: Side;
-  session: Session;
+  /** null when no session boundary was in reach (fixed-hold scores still count). */
+  session: Session | null;
   holdMin: number;
   /** Settle price move from entry (signed). */
   move: number;
-  /** FOLLOW won: breakout settled higher / breakdown lower. */
-  followWon: boolean;
-  /** FADE won: the opposite. */
-  fadeWon: boolean;
+  /** FOLLOW won to the session boundary: breakout settled higher / breakdown lower. null without a boundary. */
+  followWon: boolean | null;
+  /** FADE won to the session boundary: the opposite. null without a boundary. */
+  fadeWon: boolean | null;
   /** Control: fixed holds. null if out of data. */
   follow30: boolean | null;
   follow60: boolean | null;
+  /** Fixed-hold FADE (back toward the POC), scored on its own: flat is a loss. */
+  fade15: boolean | null;
+  fade30: boolean | null;
+  fade60: boolean | null;
 }
 
 export function vaTrades(candles: readonly Candle[], p: VaParams = DEFAULT_VA_PARAMS): VaTrade[] {
@@ -145,21 +150,30 @@ export function vaTrades(candles: readonly Candle[], p: VaParams = DEFAULT_VA_PA
         session = boundaryAt(t);
         if (session !== null) break;
       }
-      if (session === null || j >= candles.length) continue;
-      // Settle bar must be contiguous with the entry (no data gap).
-      if (candles[j]!.openTime - c.openTime !== (j - i) * BAR) continue;
-      const settle = candles[j]!.close;
-      const at = (k: number): boolean | null => (candles[i + k] && candles[i + k]!.openTime - c.openTime === k * BAR ? won(side, c.close, candles[i + k]!.close) : null);
+      const hasSession = session !== null && j < candles.length && candles[j]!.openTime - c.openTime === (j - i) * BAR;
+      const settle = hasSession ? candles[j]!.close : c.close;
+      const px = (k: number): number | null => (candles[i + k] && candles[i + k]!.openTime - c.openTime === k * BAR ? candles[i + k]!.close : null);
+      const at = (k: number): boolean | null => {
+        const v = px(k);
+        return v === null ? null : won(side, c.close, v);
+      };
+      const fadeAt = (k: number): boolean | null => {
+        const v = px(k);
+        return v === null ? null : side === "breakout" ? v < c.close : v > c.close;
+      };
       out.push({
         time: entryT,
         side,
-        session,
-        holdMin: (j - i) * 5,
+        session: hasSession ? session : null,
+        holdMin: hasSession ? (j - i) * 5 : 0,
         move: settle / c.close - 1,
-        followWon: won(side, c.close, settle),
-        fadeWon: side === "breakout" ? settle < c.close : settle > c.close,
+        followWon: hasSession ? won(side, c.close, settle) : null,
+        fadeWon: hasSession ? (side === "breakout" ? settle < c.close : settle > c.close) : null,
         follow30: at(6),
         follow60: at(12),
+        fade15: fadeAt(3),
+        fade30: fadeAt(6),
+        fade60: fadeAt(12),
       });
     }
   }
@@ -200,17 +214,30 @@ export function formatVa(symbol: string, trades: readonly VaTrade[], be: number)
     );
   };
   for (const side of ["breakout", "breakdown"] as Side[]) {
-    const s = trades.filter((t) => t.side === side);
+    const all = trades.filter((t) => t.side === side);
+    const s = all.filter((t) => t.session !== null);
     lines.push("", `${side.toUpperCase()} (${side === "breakout" ? "close above VAH" : "close below VAL"})`);
     row("all, to next boundary", s);
     for (const ses of SESSIONS) {
       const x = s.filter((t) => t.session === ses);
       if (x.length > 0) row(`  settle at ${ses}`, x);
     }
+    const third = (f: (t: VaTrade) => boolean | null): string =>
+      thirds(all)
+        .map((x) => {
+          const k = bucket(x.map(f));
+          return k.n === 0 ? "—" : `${pct(k.rate)} (floor ${pct(k.floor)}) n=${k.n}`;
+        })
+        .join(" / ");
     lines.push(
-      `  ${"control: fixed 30m".padEnd(26)} FOLLOW ${b(bucket(s.map((t) => t.follow30)), be)}`,
-      `  ${"control: fixed 60m".padEnd(26)} FOLLOW ${b(bucket(s.map((t) => t.follow60)), be)}`,
-      `  by third (old / mid / new), FOLLOW: ${thirds(s).map((x) => (x.length === 0 ? "—" : `${pct(bucket(x.map((t) => t.followWon)).rate)} n=${x.length}`)).join(" / ")}`,
+      `  FIXED-HOLD FADE (every break, ${all.length}):`,
+      `    fade 15m                 ${b(bucket(all.map((t) => t.fade15)), be)}`,
+      `    fade 30m                 ${b(bucket(all.map((t) => t.fade30)), be)}`,
+      `    fade 60m                 ${b(bucket(all.map((t) => t.fade60)), be)}`,
+      `    fade 30m by third (old / mid / new): ${third((t) => t.fade30)}`,
+      `    fade 15m by third (old / mid / new): ${third((t) => t.fade15)}`,
+      `    for reference, follow 30m ${b(bucket(all.map((t) => t.follow30)), be)} · follow 60m ${b(bucket(all.map((t) => t.follow60)), be)}`,
+      `  by third (old / mid / new), FOLLOW to boundary: ${thirds(s).map((x) => (x.length === 0 ? "—" : `${pct(bucket(x.map((t) => t.followWon)).rate)} n=${x.length}`)).join(" / ")}`,
       `  median hold ${s.length === 0 ? "—" : `${[...s].sort((a, c) => a.holdMin - c.holdMin)[Math.floor(s.length / 2)]!.holdMin} min`}`
     );
   }
