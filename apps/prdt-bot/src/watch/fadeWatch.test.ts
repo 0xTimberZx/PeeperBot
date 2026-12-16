@@ -261,11 +261,10 @@ describe("dip sandwich default", () => {
   });
 });
 
-describe("ARB_15M_SHADOW", () => {
-  it("is the backtested rule: 15m window and hold, ARB ≥1.5% and target ≥0.15% dump", async () => {
-    const { ARB_15M_SHADOW, fadeWatchConfigFromEnv } = await import("./fadeWatch.js");
-    expect(ARB_15M_SHADOW.params).toEqual({ windowBars: 3, holdBars: 3, leadMovePct: 0.015, ownMovePct: 0.0015, side: "dump" });
-    expect(fadeWatchConfigFromEnv({ lead: "COREUSDT", breakeven: 0.526 }).shadowRules.map((r) => r.id)).toContain("arb15");
+describe("shadow rule switch", () => {
+  it("ships without arb15 (dropped after it failed live), and FADE_SHADOW=off clears them all", async () => {
+    const { fadeWatchConfigFromEnv } = await import("./fadeWatch.js");
+    expect(fadeWatchConfigFromEnv({ lead: "COREUSDT", breakeven: 0.526 }).shadowRules.map((r) => r.id)).not.toContain("arb15");
     process.env["FADE_SHADOW"] = "off";
     try {
       expect(fadeWatchConfigFromEnv({ lead: "COREUSDT", breakeven: 0.526 }).shadowRules).toEqual([]);
@@ -721,7 +720,7 @@ describe("POLYMARKET_HOURLY_SHADOW", () => {
   it("ships enabled with the backtested hourly shape", async () => {
     const { POLYMARKET_HOURLY_SHADOW, fadeWatchConfigFromEnv } = await import("./fadeWatch.js");
     expect(POLYMARKET_HOURLY_SHADOW).toMatchObject({ alignMin: 60, params: { windowBars: 6, holdBars: 12 } });
-    expect(fadeWatchConfigFromEnv({ lead: "COREUSDT", breakeven: 0.526 }).shadowRules.map((r) => r.id)).toEqual(["arb15", "pmhour", "va30"]);
+    expect(fadeWatchConfigFromEnv({ lead: "COREUSDT", breakeven: 0.526 }).shadowRules.map((r) => r.id)).toEqual(["pmhour", "va30"]);
   });
 });
 
