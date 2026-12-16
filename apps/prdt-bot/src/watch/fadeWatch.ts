@@ -1041,20 +1041,6 @@ export class FadeWatcher {
 }
 
 /**
- * ARB and the target dump together over 15m → bet the target bounces for 15m.
- * Backtest, 540 days to 2026-11-10, OKX 5m: ETH 57.3% (56.3 / 55.7 / 59.4% by
- * period, 641 trades), BTC 56.3% (56.2 / 54.0 / 58.2%, 595). Found by slicing
- * after looking, so it is tracked in shadow before it may alert.
- */
-export const ARB_15M_SHADOW: ShadowRule = {
-  id: "arb15",
-  label: "ARB 15m dump-fade",
-  lead: "ARBUSDT",
-  params: { windowBars: 3, holdBars: 3, leadMovePct: 0.015, ownMovePct: 0.0015, side: "dump" },
-  backtest: { ETHUSDT: 0.573, BTCUSDT: 0.563 },
-};
-
-/**
  * The live fade setup, only when the 5m close lands on the hour, held 60m —
  * the shape of Polymarket's hourly "Bitcoin/Ethereum Up or Down" markets,
  * whose strike is the hour's open price. Breakeven there is about 51% if Up
@@ -1139,8 +1125,9 @@ export function fadeWatchConfigFromEnv(opts: { lead: string; breakeven: number }
     breakeven: opts.breakeven,
     autoMissAfterMin: num("FADE_AUTO_MISS_MIN", 120),
     againstPct: num("FADE_AGAINST_PCT", 0.3) / 100,
-    // FADE_SHADOW=off disables the shadow rules.
-    shadowRules: (raw("FADE_SHADOW") ?? "on").toLowerCase() === "off" ? [] : [ARB_15M_SHADOW, POLYMARKET_HOURLY_SHADOW, VA_FADE_30M_SHADOW],
+    // FADE_SHADOW=off disables the shadow rules. arb15 was dropped 2026-12-16:
+    // 51.0% on 104 live setups vs 56–57% backtested, below breakeven.
+    shadowRules: (raw("FADE_SHADOW") ?? "on").toLowerCase() === "off" ? [] : [POLYMARKET_HOURLY_SHADOW, VA_FADE_30M_SHADOW],
     shadowJournalPath: raw("FADE_SHADOW_PATH") ?? "./data/fade-shadow.jsonl",
     // Confident once 50 calls have settled and the last 50 win ≥ 55%; back to
     // skeptical when they fall below breakeven.
