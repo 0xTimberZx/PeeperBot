@@ -1,0 +1,68 @@
+# NAS100 backtest · instrument US100-USDT-SWAP (OKX USDT-margined Nasdaq-100 index perpetual), fetched as
+# --target US100USDT via the feed's existing OKX spot->SWAP fallback (FEED_SOURCE=okx FEED_FALLBACKS=bybit).
+# Window: FULL HISTORY: 2026-09-10 09:15 UTC (first OKX 5m bar) -> 2026-12-16 ~06:00 UTC (run time), ~96.9 days
+# Only ~97 days of 5m history exist (listed 2026-09-10), so the usual 540d / older-540d pair could not be run;
+# this is full history + each half instead. Bars are continuous 24/7 (no timestamp gaps), but the index
+# perp is largely flat outside NQ futures hours (most weekend bars and ~22:00 UTC weekday bars are flat).
+# Data: real OKX history-candles, nothing estimated. The "period" line below is the tool's own output.
+
+> peeperbot@0.0.0 bot:fade
+> npm run fade --workspace=apps/prdt-bot -- --target US100USDT --days 97
+
+
+> @peeperbot/prdt-bot@0.0.0 fade
+> tsx src/cli.ts fade --target US100USDT --days 97
+
+[fade] fetching 27936 × 5m bars each for COREUSDT, US100USDT…
+
+═══════ Fade · COREUSDT confirms → US100USDT ═══════
+COREUSDT dumped ≥ 1.50% and US100USDT dumped ≥ 0.15% over 30m → bet UP on US100USDT for 30m
+period 2026-09-10 → 2026-12-16 (UTC) · 27897 aligned 5m bars · breakeven 52.6% · 1.7 trades/day
+
+The plan
+  all setups                         n=  162  win  53.1%  (95% floor  45.4%)  avg   0.041%  unproven
+
+Does it hold in every third of the period?
+  oldest third (from 2026-09-10)     n=   25  win  48.0%  (95% floor  30.0%)  avg  -0.020%  no edge
+  middle third (from 2026-10-12)     n=   52  win  50.0%  (95% floor  36.9%)  avg   0.004%  no edge
+  newest third (from 2026-11-13)     n=   85  win  56.5%  (95% floor  45.9%)  avg   0.082%  unproven
+
+Bet direction
+  UP   (after a joint dump)          n=  162  win  53.1%  (95% floor  45.4%)  avg   0.041%  unproven
+  DOWN (after a joint pump)          —
+
+Session
+  Asia                               n=   54  win  50.0%  (95% floor  37.1%)  avg   0.031%  no edge
+  London                             n=   21  win  42.9%  (95% floor  24.5%)  avg   0.022%  no edge
+  NY                                 n=   87  win  57.5%  (95% floor  47.0%)  avg   0.052%  unproven
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=   51   31.5% of trades
+  scraped a win                      n=   35   21.6% of trades
+  narrow loss                        n=   23   14.2% of trades
+  was right, then gave it back       n=   18   11.1% of trades
+  loss                               n=   27   16.7% of trades
+  complete blowout                   n=    8    4.9% of trades
+
+Controls
+  US100USDT moved, COREUSDT did NOT confirm n= 1076  win  51.2%  (95% floor  48.2%)  avg   0.003%  no edge
+  US100USDT closes up over any 30m          46.2%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+US100USDT by COREUSDT move size (breakeven 52.6%)
+  ≥ 1%        52.1% (n=313, floor 46.6%)
+  ≥ 1.25%     53.7% (n=229, floor 47.2%)
+  ≥ 1.5%      53.1% (n=162, floor 45.4%)
+  ≥ 2%         55.1% (n=89, floor 44.7%)
+  ≥ 2.5%       55.4% (n=56, floor 42.4%)
+
+US100USDT by hold time
+  15m         44.9% (n=207, floor 38.3%)
+  30m         53.1% (n=162, floor 45.4%)
+  35m         49.4% (n=160, floor 41.7%)
+  45m         46.8% (n=156, floor 39.1%)
+  60m         44.3% (n=149, floor 36.6%)
+
