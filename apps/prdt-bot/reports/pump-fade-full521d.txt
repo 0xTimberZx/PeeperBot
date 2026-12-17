@@ -1,0 +1,68 @@
+# PUMP backtest · instrument PUMP-USDT-SWAP (OKX USDT-margined PUMP perpetual), fetched as --target PUMPUSDT
+# with OKX_SWAP=PUMPUSDT (FEED_SOURCE=okx FEED_FALLBACKS=bybit). OKX spot PUMP-USDT starts later (2025-07-18 07:00 UTC),
+# so the perp, the longest history found, is used. Bybit returned HTTP 403; KuCoin/Gate are not reachable from this env.
+# Window: FULL HISTORY: --days 521, clipped by listing to 2025-07-14 17:30 UTC (first OKX 5m bar) -> 2026-12-17 ~04:30 UTC (run time), ~520.5 days
+# Only ~520.5 days of 5m history exist (first perp bar 2025-07-14 17:30 UTC), so the usual 540d / older-540d pair
+# could not be run; this is full history + each half instead. Runs made 2026-12-17 04:26-04:56 UTC.
+# Data: real OKX history-candles, nothing estimated. The "period" line below is the tool's own output.
+
+> peeperbot@0.0.0 bot:fade
+> npm run fade --workspace=apps/prdt-bot -- --target PUMPUSDT --days 521
+
+
+> @peeperbot/prdt-bot@0.0.0 fade
+> tsx src/cli.ts fade --target PUMPUSDT --days 521
+
+[fade] fetching 150048 × 5m bars each for COREUSDT, PUMPUSDT…
+
+═══════ Fade · COREUSDT confirms → PUMPUSDT ═══════
+COREUSDT dumped ≥ 1.50% and PUMPUSDT dumped ≥ 0.15% over 30m → bet UP on PUMPUSDT for 30m
+period 2025-07-14 → 2026-12-17 (UTC) · 149894 aligned 5m bars · breakeven 52.6% · 2.6 trades/day
+
+The plan
+  all setups                         n= 1348  win  51.7%  (95% floor  49.0%)  avg   0.077%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2025-07-14)     n=  414  win  56.5%  (95% floor  51.7%)  avg   0.130%  unproven
+  middle third (from 2026-01-04)     n=  521  win  49.5%  (95% floor  45.2%)  avg   0.022%  no edge
+  newest third (from 2026-06-26)     n=  413  win  49.6%  (95% floor  44.8%)  avg   0.093%  no edge
+
+Bet direction
+  UP   (after a joint dump)          n= 1348  win  51.7%  (95% floor  49.0%)  avg   0.077%  no edge
+  DOWN (after a joint pump)          —
+
+Session
+  Asia                               n=  447  win  53.7%  (95% floor  49.1%)  avg   0.055%  unproven
+  London                             n=  217  win  55.8%  (95% floor  49.1%)  avg   0.208%  unproven
+  NY                                 n=  684  win  49.1%  (95% floor  45.4%)  avg   0.050%  no edge
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=  432   32.0% of trades
+  scraped a win                      n=  265   19.7% of trades
+  narrow loss                        n=  161   11.9% of trades
+  was right, then gave it back       n=  234   17.4% of trades
+  loss                               n=  198   14.7% of trades
+  complete blowout                   n=   58    4.3% of trades
+
+Controls
+  PUMPUSDT moved, COREUSDT did NOT confirm n=15064  win  49.0%  (95% floor  48.2%)  avg   0.009%  no edge
+  PUMPUSDT closes up over any 30m           47.7%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+PUMPUSDT by COREUSDT move size (breakeven 52.6%)
+  ≥ 1%       52.5% (n=2896, floor 50.7%)
+  ≥ 1.25%    52.2% (n=1936, floor 49.9%)
+  ≥ 1.5%     51.7% (n=1348, floor 49.0%)
+  ≥ 2%        53.2% (n=667, floor 49.4%)
+  ≥ 2.5%      52.3% (n=377, floor 47.2%)
+
+PUMPUSDT by hold time
+  15m        52.3% (n=1813, floor 50.0%)
+  30m        51.7% (n=1348, floor 49.0%)
+  35m        50.8% (n=1314, floor 48.1%)
+  45m        50.8% (n=1246, floor 48.0%)
+  60m        51.4% (n=1174, floor 48.6%)
+
