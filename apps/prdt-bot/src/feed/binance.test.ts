@@ -14,7 +14,7 @@ function stubFetch(handler: (url: string) => { ok: boolean; status?: number; bod
   });
 }
 
-const ENV_KEYS = ["FEED_SOURCE", "FEED_FALLBACKS"];
+const ENV_KEYS = ["FEED_SOURCE", "FEED_FALLBACKS", "OKX_SWAP"];
 const saved: Record<string, string | undefined> = {};
 beforeEach(() => {
   for (const k of ENV_KEYS) saved[k] = process.env[k];
@@ -83,6 +83,23 @@ describe("feed sources", () => {
     // Spot tried once, then remembered as swap-only.
     expect(urls.filter((u) => u.includes("instId=MSTR-USDT&"))).toHaveLength(1);
     expect(urls.filter((u) => u.includes("instId=MSTR-USDT-SWAP"))).toHaveLength(2);
+  });
+
+  it("reads the OKX perpetual for symbols listed in OKX_SWAP, spot for the rest", async () => {
+    process.env.FEED_SOURCE = "okx";
+    process.env.FEED_FALLBACKS = "";
+    process.env.OKX_SWAP = "pumpusdt, FOOUSDT";
+    const urls: string[] = [];
+    stubFetch((url) => {
+      urls.push(url);
+      return { ok: true, body: { code: "0", data: [["60000", "1", "2", "0.5", "1.5", "10", "0", "0", "1"]] } };
+    });
+    await fetchKlines({ symbol: "PUMPUSDT", interval: "5m", limit: 1 });
+    await fetchKlines({ symbol: "COREUSDT", interval: "5m", limit: 1 });
+    expect(urls.some((u) => u.includes("instId=PUMP-USDT-SWAP"))).toBe(true);
+    expect(urls.some((u) => u.includes("instId=PUMP-USDT&"))).toBe(false); // spot never asked
+    expect(urls.some((u) => u.includes("instId=CORE-USDT&"))).toBe(true);
+    expect(urls.some((u) => u.includes("instId=CORE-USDT-SWAP"))).toBe(false);
   });
 
   it("normalizes Bybit newest-first rows into ascending candles", async () => {
