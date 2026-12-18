@@ -88,6 +88,11 @@ describe("leadLag", () => {
     expect(r.byDir.UP.n).toBe(1);
     expect(r.byDir.DOWN.n).toBe(0);
     expect(r.all.wilsonLow).toBeLessThan(0.526); // one win proves nothing
+    // Thirds partition the events, split by direction too.
+    expect(r.thirds).toHaveLength(3);
+    expect(r.thirds.reduce((s, t) => s + t.all.n, 0)).toBe(r.all.n);
+    expect(r.thirds.reduce((s, t) => s + t.up.n + t.down.n, 0)).toBe(r.all.n);
+    expect(r.firstTime).toBeLessThan(r.lastTime);
   });
 
   it("wilson floor tightens with sample size", () => {

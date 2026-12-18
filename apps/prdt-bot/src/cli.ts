@@ -1167,11 +1167,7 @@ export async function cmdLeadLag(flags: Map<string, string>): Promise<void> {
   ]);
 
   const report = analyzeLeadLag(leadCandles, followCandles, params);
-  const first = followCandles[0]?.openTime;
-  const last = followCandles[followCandles.length - 1]?.closeTime;
-  const day = (t: number): string => new Date(t).toISOString().slice(0, 10);
-  const period = first === undefined || last === undefined ? undefined : `period ${day(first)} → ${day(last)} (UTC)`;
-  console.log("\n" + formatLeadLag(report, { lead, follow, barMin, breakeven, ...(period === undefined ? {} : { period }) }));
+  console.log("\n" + formatLeadLag(report, { lead, follow, barMin, breakeven }));
 
   // Sensitivity: the same test across lead-move sizes. An edge that only shows
   // at one hand-picked threshold is a fitted number, not an edge.
@@ -1700,8 +1696,8 @@ async function main(): Promise<void> {
           `                     # watch a trader's X posts; page you when he opens a position, with the\n` +
           `                     # levels he named placed against price + the high-volume shelves.\n` +
           `                     # --once for a cron tick · --test to ping your phone · --fixture f.json to replay\n` +
-          `  peeperbot leadlag   [--lead COREUSDT] [--follow BTCUSDT] [--days 60] [--window 30] [--min-move 1]\n` +
-          `                     #   [--skip-days 0] [--invert-lead]\n` +
+          `  peeperbot leadlag   [--lead COREUSDT] [--follow BTCUSDT] [--days 60] [--skip-days N] [--window 30] [--min-move 1]\n` +
+          `                     #   [--invert-lead]\n` +
           `                     # backtest: lead asset moves → does BTC follow one window later? (+BTC pivot filter)\n` +
           `  peeperbot fade      [--lead COREUSDT] [--target BTCUSDT,ETHUSDT] [--days 180] [--side dump|pump|both]\n` +
           `                     #   [--window 30] [--hold 30] [--lead-move 1.5] [--own-move 0.15] [--skip-days 0] [--invert-lead]\n` +

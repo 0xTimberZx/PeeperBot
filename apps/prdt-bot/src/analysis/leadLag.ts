@@ -82,6 +82,11 @@ export interface LeadLagReport {
   baseUpRate: number;
   /** Control: BTC "following" its own move of the same size, no lead asset. */
   btcOwnMomentum: Bucket;
+  /** First bar open / last bar close of the aligned sample (ms). */
+  firstTime: number;
+  lastTime: number;
+  /** Oldest → newest thirds of the sample: all moves, and each direction. */
+  thirds: { from: number; all: Bucket; up: Bucket; down: Bucket }[];
 }
 
 /** Keep only bars both series have, in time order, index-aligned. */
@@ -246,9 +251,27 @@ export function analyzeLeadLag(
     return out;
   };
 
+  const firstTime = btc[0]?.openTime ?? 0;
+  const lastTime = btc[btc.length - 1]?.closeTime ?? 0;
+  const span = (lastTime - firstTime) / 3;
+  const thirds = [0, 1, 2].map((k) => {
+    const from = firstTime + k * span;
+    const to = k === 2 ? Infinity : from + span;
+    const inThird = events.filter((e) => e.time >= from && e.time < to);
+    return {
+      from,
+      all: bucketOf(inThird),
+      up: bucketOf(inThird.filter((e) => e.dir === "UP")),
+      down: bucketOf(inThird.filter((e) => e.dir === "DOWN")),
+    };
+  });
+
   return {
     params,
     bars: btc.length,
+    firstTime,
+    lastTime,
+    thirds,
     all: bucketOf(events),
     byPivot: by(["aligned", "opposing", "none"] as const, (e) => e.pivot),
     byTiming: by(["led", "concurrent"] as const, (e) => e.timing),
@@ -261,6 +284,7 @@ export function analyzeLeadLag(
 }
 
 const pct = (x: number, d = 1): string => `${(x * 100).toFixed(d)}%`;
+const day = (t: number): string => new Date(t).toISOString().slice(0, 10);
 
 function row(label: string, b: Bucket, breakeven: number): string {
   if (b.n === 0) return `  ${label.padEnd(26)} —`;
@@ -274,7 +298,7 @@ function row(label: string, b: Bucket, breakeven: number): string {
 
 export function formatLeadLag(
   report: LeadLagReport,
-  opts: { lead: string; follow: string; barMin: number; breakeven: number; period?: string }
+  opts: { lead: string; follow: string; barMin: number; breakeven: number }
 ): string {
   const { params: p } = report;
   const mins = p.windowBars * opts.barMin;
@@ -285,8 +309,7 @@ export function formatLeadLag(
     p.invertLead === true
       ? `${opts.lead} moves ≥ ${pct(p.minLeadPct, 2)} in ${mins}m → does ${opts.follow} settle the OPPOSITE way ${mins}m later? (--invert-lead)`
       : `${opts.lead} moves ≥ ${pct(p.minLeadPct, 2)} in ${mins}m → does ${opts.follow} settle the same way ${mins}m later?`,
-    ...(opts.period === undefined ? [] : [opts.period]),
-    `${report.bars} aligned ${opts.barMin}m bars · breakeven ${pct(be)} · pivots: strength ${p.pivotStrength}, ≤ ${p.pivotMaxAgeBars} bars old`,
+    `period ${day(report.firstTime)} → ${day(report.lastTime)} (UTC) · ${report.bars} aligned ${opts.barMin}m bars · breakeven ${pct(be)} · pivots: strength ${p.pivotStrength}, ≤ ${p.pivotMaxAgeBars} bars old`,
     "",
     "The plan",
     r("all lead moves", report.all),
@@ -305,6 +328,12 @@ export function formatLeadLag(
     "Direction",
     r("UP", report.byDir.UP),
     r("DOWN", report.byDir.DOWN),
+    "",
+    "Does it hold in every third of the period?",
+    ...report.thirds.flatMap((t, k) => {
+      const name = `${["oldest", "middle", "newest"][k]} third (from ${day(t.from)})`;
+      return [r(name, t.all), r(`  ${name.split(" (")[0]} · UP`, t.up), r(`  ${name.split(" (")[0]} · DOWN`, t.down)];
+    }),
     "",
     "Session",
     r("Asia", report.bySession.Asia),

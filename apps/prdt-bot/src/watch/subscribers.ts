@@ -21,6 +21,10 @@ import type { FadeOutcome } from "./fadeReplies.js";
 export interface Subscriber {
   chatId: string;
   joinedAt: number;
+  /** Last alert or tip sent to them; absent = joinedAt. */
+  lastContactAt?: number;
+  /** How many quiet-day tips they've had (the next one is TIPS[tipsSent]). */
+  tipsSent?: number;
 }
 
 /** One alert sent to one subscriber. */
@@ -140,6 +144,31 @@ export class SubscriberStore {
   recordDelivery(x: Delivery, now: number): void {
     this.book.deliveries = this.book.deliveries.filter((d) => now - d.ts <= DELIVERY_KEEP_MS);
     this.book.deliveries.push(x);
+    const sub = this.book.subs.find((s) => s.chatId === x.chatId);
+    if (sub !== undefined) sub.lastContactAt = Math.max(sub.lastContactAt ?? 0, x.ts);
+    this.save();
+  }
+
+  /**
+   * Subscribers who've had no alert (or tip) for `quietMs` and have tips left:
+   * each gets at most one tip per quiet stretch.
+   */
+  dueForTip(now: number, quietMs: number = QUIET_TIP_MS): { chatId: string; tip: string }[] {
+    const out: { chatId: string; tip: string }[] = [];
+    for (const s of this.book.subs) {
+      const n = s.tipsSent ?? 0;
+      if (n >= TIPS.length) continue;
+      if (now - (s.lastContactAt ?? s.joinedAt) < quietMs) continue;
+      out.push({ chatId: s.chatId, tip: TIPS[n]! });
+    }
+    return out;
+  }
+
+  markTipSent(chatId: string, now: number): void {
+    const sub = this.book.subs.find((s) => s.chatId === chatId);
+    if (sub === undefined) return;
+    sub.tipsSent = (sub.tipsSent ?? 0) + 1;
+    sub.lastContactAt = now;
     this.save();
   }
 
@@ -162,6 +191,23 @@ export class SubscriberStore {
     this.save();
   }
 }
+
+/** A tip goes out after this long with no alert. */
+export const QUIET_TIP_MS = 24 * 3_600_000;
+
+/**
+ * One per quiet day, in order, never repeated. Each starts with what it's
+ * about so it reads well on its own days after the last.
+ */
+export const TIPS: readonly string[] = [
+  "💡 Quiet day — that's normal. An alert needs one particular kind of sharp 30-minute move in BTC or ETH, and some days it never happens. No alert is better than a weak one.",
+  "💡 Keep your own record: reply won, lost or missed to any alert (✅ / ❌ work too). Reply undo to clear it. After each call settles I'll show your running tally.",
+  "💡 Timing matters: the edge is in entering within a couple of minutes of the alert. If you see it 5+ minutes late, skipping it is usually the better bet.",
+  "💡 Every alert gets a follow-up under it once the round settles, showing how it played out. If a bet starts going badly against you mid-round, you'll get a short warning too.",
+  "💡 Alerts sent 09:00–10:30 New York time carry a caution: around the US open, moves tend to keep going, and these calls have won less often.",
+  "💡 Size it small. Even the best setups here lose about 4 times in 10, and losing streaks of 4–5 happen. Only bet what you're fine losing.",
+  "💡 You're in control: /stop pauses alerts and keeps your record, /purge deletes everything I hold about you, /help shows what's kept. That's the last tip; from here I'll only message you with alerts.",
+];
 
 /** A command sent to the bot, or null if the text isn't one. */
 export type BotCommand = "start" | "stop" | "purge" | "purge-confirm" | "help";

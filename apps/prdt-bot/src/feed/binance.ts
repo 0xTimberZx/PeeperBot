@@ -291,12 +291,76 @@ const kucoinSource: ExchangeSource = {
   },
 };
 
+/**
+ * GATE_FUTURES: comma-separated symbols (e.g. "GBPUSDUSDT") to read from the
+ * Gate USDT-margined perpetual (contract GBPUSD_USDT) instead of Gate spot —
+ * for instruments Gate lists only as a perp, such as its FX contracts.
+ */
+export function gateForcedFutures(symbol: string): boolean {
+  return (process.env.GATE_FUTURES ?? "")
+    .split(",")
+    .map((s) => s.trim().toUpperCase())
+    .includes(symbol.toUpperCase());
+}
+
+/**
+ * GATE_FUTURES_PRICE: which Gate futures candle series to read for GATE_FUTURES
+ * symbols — "last" (traded price, default), "index" (Gate's multi-source index,
+ * contract `index_X`) or "mark" (`mark_X`). A thinly traded perp's last price
+ * sits flat for hours; its index keeps tracking the underlying.
+ */
+export function gateFuturesContract(base: string, quote: string): string {
+  const kind = (process.env.GATE_FUTURES_PRICE ?? "last").trim().toLowerCase();
+  if (kind !== "last" && kind !== "index" && kind !== "mark") throw new Error(`GATE_FUTURES_PRICE must be last, index or mark, got "${kind}"`);
+  return `${kind === "last" ? "" : `${kind}_`}${base}_${quote}`;
+}
+
+/** Gate serves only the most recent 10,000 candles per interval; older requests are refused. */
+export const GATE_FUTURES_MAX_POINTS = 10_000;
+
+/**
+ * Clamp a Gate futures page so it never asks past the 10,000-candle limit
+ * (Gate refuses the whole request otherwise). Returns 0 when `endTime` is
+ * already older than the limit. A 5-bar margin absorbs clock skew.
+ */
+export function gateFuturesPageLimit(endTime: number, limit: number, step: number, now: number): number {
+  const earliest = now - (GATE_FUTURES_MAX_POINTS - 5) * step;
+  const room = Math.floor((endTime - earliest) / step);
+  return Math.max(0, Math.min(limit, room));
+}
+
+async function fetchGateFuturesPage(contract: string, interval: Interval, endTime: number, limit: number): Promise<Candle[]> {
+  const step = intervalMs(interval);
+  const n = gateFuturesPageLimit(endTime, Math.min(limit, 1000), step, Date.now());
+  if (n === 0) return [];
+  const params = new URLSearchParams({ contract, interval, to: String(Math.floor(endTime / 1000)), limit: String(n) });
+  const body = (await getJson(`https://api.gateio.ws/api/v4/futures/usdt/candlesticks?${params}`)) as unknown;
+  if (!Array.isArray(body)) throw new Error(`Gate futures: unexpected response ${JSON.stringify(body).slice(0, 160)}`);
+  // rows: { t: open time (s), o, h, l, c, v: contracts, sum: quote volume }, oldest-first
+  return (body as { t: number; o: string; h: string; l: string; c: string; v: number }[])
+    .map((r) => {
+      const openTime = Number(r.t) * 1000;
+      return {
+        openTime,
+        open: Number(r.o),
+        high: Number(r.h),
+        low: Number(r.l),
+        close: Number(r.c),
+        volume: Number(r.v),
+        closeTime: openTime + step - 1,
+      };
+    })
+    .filter((c) => c.openTime <= endTime)
+    .sort((a, b) => a.openTime - b.openTime);
+}
+
 // --- Gate.io (spot; up to 1000 bars per request, oldest-first; times in seconds) ---
 const gateSource: ExchangeSource = {
   name: "gate",
   maxLimit: 1000,
   async fetchPage({ symbol, interval, endTime, limit }) {
     const { base, quote } = splitSymbol(symbol);
+    if (gateForcedFutures(symbol)) return fetchGateFuturesPage(gateFuturesContract(base, quote), interval, endTime, limit);
     const step = intervalMs(interval);
     const params = new URLSearchParams({
       currency_pair: `${base}_${quote}`,

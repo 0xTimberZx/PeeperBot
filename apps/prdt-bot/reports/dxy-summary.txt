@@ -45,3 +45,12 @@ shut, so the proxy moves on USDT/EUR crypto flow, not DXY), fade with lead ≥ 0
   BTC W=15 lead ≥ 0.20% older 92.9% on n=14 (noise).
 These came out of ~100 slices checked, so a few are expected by chance. Treat them as a lead to retest
 on fresh data, not a signal.
+
+Single thirds with floor > 52.6% (expected by chance at this many slices; each fails its other thirds/window):
+  fade BTC W=60 older, lead ≥ 0.10%: newest third 64.1% (n=170); fade ETH W=15 recent middle third 57.0%;
+  fade ETH W=15 older middle third 58.8%; leadlag BTC W=120 recent newest third 63.4% (n=112).
+
+Control check (fade): the coin's own move with the dollar proxy NOT confirming does about as well as, or better
+than, the dollar-confirmed setup: BTC 51.9–53.0%, ETH 51.6–54.1% (EDGE only in ETH W=15 recent, floor 52.9%,
+and ETH W=120 recent, floor 52.8%, neither holding in the older window). Whatever small reversion exists is
+the coin's own, not something the dollar adds.

@@ -20,8 +20,9 @@
 # How it was run: each series was fetched ONCE with the repo's fetchHistory (FEED_SOURCE=okx), then each window was
 #   sliced like the CLI does (last 155520 bars with openTime <= end) and run through the repo's analyzeLeadLag/formatLeadLag
 #   or analyzeFade/formatFade with the CLI's flags, which saves ~30 full refetches. Checked against real CLI runs:
-#   `bot:leadlag ... --follow BTCUSDT --window 60 --skip-days 540` and `bot:fade ... --target ETHUSDT --window 30 --skip-days 540`
-#   gave line-for-line identical reports (41 / 47 lines) when the driver used the CLI's own end time. The "Per direction, by third" section at the end of each block is extra, built from the same
+#   `bot:leadlag ... --follow ETHUSDT --window 120 --skip-days 540` (current code, with the built-in thirds) and
+#   `bot:fade ... --target ETHUSDT --window 30 --skip-days 540` gave line-for-line identical reports (51 / 47 lines)
+#   when the driver used the CLI's own end time. The "Per direction, by third" section at the end of each block is extra, built from the same
 #   events. Data: real OKX history-candles, nothing estimated. Breakeven 52.6% (1.9x payout).
 
 ################################################################################
@@ -29,8 +30,7 @@
 
 ═══════ Lead-lag · USDTEUR → ETHUSDT ═══════
 USDTEUR moves ≥ 0.10% in 15m → does ETHUSDT settle the OPPOSITE way 15m later? (--invert-lead)
-period 2025-06-26 → 2026-12-18 (UTC)
-155520 aligned 5m bars · breakeven 52.6% · pivots: strength 3, ≤ 6 bars old
+period 2025-06-26 → 2026-12-18 (UTC) · 155520 aligned 5m bars · breakeven 52.6% · pivots: strength 3, ≤ 6 bars old
 
 The plan
   all lead moves             n=2235  win  49.5%  (95% floor  47.5%)  avg  -0.004%  no edge
@@ -49,6 +49,17 @@ Did the lead actually lead?
 Direction
   UP                         n=1093  win  48.9%  (95% floor  46.0%)  avg  -0.007%  no edge
   DOWN                       n=1142  win  50.1%  (95% floor  47.2%)  avg  -0.002%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2025-06-26) n= 744  win  49.3%  (95% floor  45.7%)  avg  -0.011%  no edge
+    oldest third · UP        n= 360  win  50.0%  (95% floor  44.9%)  avg  -0.010%  no edge
+    oldest third · DOWN      n= 384  win  48.7%  (95% floor  43.7%)  avg  -0.012%  no edge
+  middle third (from 2025-12-23) n=1129  win  49.5%  (95% floor  46.6%)  avg   0.006%  no edge
+    middle third · UP        n= 550  win  49.3%  (95% floor  45.1%)  avg  -0.004%  no edge
+    middle third · DOWN      n= 579  win  49.7%  (95% floor  45.7%)  avg   0.015%  no edge
+  newest third (from 2026-06-21) n= 362  win  50.0%  (95% floor  44.9%)  avg  -0.022%  no edge
+    newest third · UP        n= 183  win  45.9%  (95% floor  38.8%)  avg  -0.010%  no edge
+    newest third · DOWN      n= 179  win  54.2%  (95% floor  46.9%)  avg  -0.035%  unproven
 
 Session
   Asia                       n= 417  win  50.6%  (95% floor  45.8%)  avg  -0.006%  no edge
@@ -109,8 +120,7 @@ Per call direction, by third of the period and FX weekend (extra section; same e
 
 ═══════ Lead-lag · USDTEUR → ETHUSDT ═══════
 USDTEUR moves ≥ 0.10% in 15m → does ETHUSDT settle the OPPOSITE way 15m later? (--invert-lead)
-period 2024-01-03 → 2025-06-26 (UTC)
-155520 aligned 5m bars · breakeven 52.6% · pivots: strength 3, ≤ 6 bars old
+period 2024-01-03 → 2025-06-26 (UTC) · 155520 aligned 5m bars · breakeven 52.6% · pivots: strength 3, ≤ 6 bars old
 
 The plan
   all lead moves             n=3342  win  48.8%  (95% floor  47.1%)  avg  -0.013%  no edge
@@ -129,6 +139,17 @@ Did the lead actually lead?
 Direction
   UP                         n=1655  win  49.7%  (95% floor  47.3%)  avg  -0.011%  no edge
   DOWN                       n=1687  win  47.9%  (95% floor  45.5%)  avg  -0.015%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2024-01-03) n= 678  win  50.9%  (95% floor  47.1%)  avg   0.007%  no edge
+    oldest third · UP        n= 334  win  52.4%  (95% floor  47.0%)  avg   0.015%  no edge
+    oldest third · DOWN      n= 344  win  49.4%  (95% floor  44.2%)  avg  -0.001%  no edge
+  middle third (from 2024-07-01) n= 728  win  47.8%  (95% floor  44.2%)  avg  -0.003%  no edge
+    middle third · UP        n= 340  win  48.8%  (95% floor  43.6%)  avg  -0.002%  no edge
+    middle third · DOWN      n= 388  win  46.9%  (95% floor  42.0%)  avg  -0.005%  no edge
+  newest third (from 2024-12-28) n=1936  win  48.4%  (95% floor  46.2%)  avg  -0.023%  no edge
+    newest third · UP        n= 981  win  49.0%  (95% floor  45.9%)  avg  -0.023%  no edge
+    newest third · DOWN      n= 955  win  47.7%  (95% floor  44.6%)  avg  -0.024%  no edge
 
 Session
   Asia                       n= 670  win  46.9%  (95% floor  43.1%)  avg  -0.021%  no edge
@@ -189,8 +210,7 @@ Per call direction, by third of the period and FX weekend (extra section; same e
 
 ═══════ Lead-lag · USDTEUR → ETHUSDT ═══════
 USDTEUR moves ≥ 0.10% in 30m → does ETHUSDT settle the OPPOSITE way 30m later? (--invert-lead)
-period 2025-06-26 → 2026-12-18 (UTC)
-155520 aligned 5m bars · breakeven 52.6% · pivots: strength 3, ≤ 6 bars old
+period 2025-06-26 → 2026-12-18 (UTC) · 155520 aligned 5m bars · breakeven 52.6% · pivots: strength 3, ≤ 6 bars old
 
 The plan
   all lead moves             n=2890  win  48.9%  (95% floor  47.0%)  avg  -0.017%  no edge
@@ -209,6 +229,17 @@ Did the lead actually lead?
 Direction
   UP                         n=1414  win  48.7%  (95% floor  46.1%)  avg  -0.020%  no edge
   DOWN                       n=1476  win  49.0%  (95% floor  46.4%)  avg  -0.014%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2025-06-26) n= 998  win  49.3%  (95% floor  46.2%)  avg  -0.035%  no edge
+    oldest third · UP        n= 489  win  50.3%  (95% floor  45.9%)  avg  -0.027%  no edge
+    oldest third · DOWN      n= 509  win  48.3%  (95% floor  44.0%)  avg  -0.043%  no edge
+  middle third (from 2025-12-23) n=1286  win  48.5%  (95% floor  45.8%)  avg   0.001%  no edge
+    middle third · UP        n= 624  win  48.4%  (95% floor  44.5%)  avg   0.001%  no edge
+    middle third · DOWN      n= 662  win  48.6%  (95% floor  44.9%)  avg   0.002%  no edge
+  newest third (from 2026-06-21) n= 606  win  48.8%  (95% floor  44.9%)  avg  -0.025%  no edge
+    newest third · UP        n= 301  win  46.8%  (95% floor  41.3%)  avg  -0.052%  no edge
+    newest third · DOWN      n= 305  win  50.8%  (95% floor  45.2%)  avg   0.002%  no edge
 
 Session
   Asia                       n= 545  win  50.3%  (95% floor  46.1%)  avg   0.023%  no edge
@@ -269,8 +300,7 @@ Per call direction, by third of the period and FX weekend (extra section; same e
 
 ═══════ Lead-lag · USDTEUR → ETHUSDT ═══════
 USDTEUR moves ≥ 0.10% in 30m → does ETHUSDT settle the OPPOSITE way 30m later? (--invert-lead)
-period 2024-01-03 → 2025-06-26 (UTC)
-155520 aligned 5m bars · breakeven 52.6% · pivots: strength 3, ≤ 6 bars old
+period 2024-01-03 → 2025-06-26 (UTC) · 155520 aligned 5m bars · breakeven 52.6% · pivots: strength 3, ≤ 6 bars old
 
 The plan
   all lead moves             n=3764  win  49.9%  (95% floor  48.3%)  avg  -0.013%  no edge
@@ -289,6 +319,17 @@ Did the lead actually lead?
 Direction
   UP                         n=1894  win  50.1%  (95% floor  47.9%)  avg  -0.018%  no edge
   DOWN                       n=1870  win  49.7%  (95% floor  47.5%)  avg  -0.008%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2024-01-03) n= 731  win  52.0%  (95% floor  48.4%)  avg   0.031%  no edge
+    oldest third · UP        n= 355  win  52.7%  (95% floor  47.5%)  avg   0.019%  unproven
+    oldest third · DOWN      n= 376  win  51.3%  (95% floor  46.3%)  avg   0.042%  no edge
+  middle third (from 2024-07-01) n= 932  win  49.5%  (95% floor  46.3%)  avg  -0.013%  no edge
+    middle third · UP        n= 457  win  50.8%  (95% floor  46.2%)  avg   0.012%  no edge
+    middle third · DOWN      n= 475  win  48.2%  (95% floor  43.7%)  avg  -0.037%  no edge
+  newest third (from 2024-12-28) n=2101  win  49.4%  (95% floor  47.3%)  avg  -0.029%  no edge
+    newest third · UP        n=1082  win  49.0%  (95% floor  46.0%)  avg  -0.044%  no edge
+    newest third · DOWN      n=1019  win  49.9%  (95% floor  46.8%)  avg  -0.013%  no edge
 
 Session
   Asia                       n= 794  win  48.9%  (95% floor  45.4%)  avg   0.003%  no edge
@@ -349,8 +390,7 @@ Per call direction, by third of the period and FX weekend (extra section; same e
 
 ═══════ Lead-lag · USDTEUR → ETHUSDT ═══════
 USDTEUR moves ≥ 0.10% in 60m → does ETHUSDT settle the OPPOSITE way 60m later? (--invert-lead)
-period 2025-06-26 → 2026-12-18 (UTC)
-155520 aligned 5m bars · breakeven 52.6% · pivots: strength 3, ≤ 6 bars old
+period 2025-06-26 → 2026-12-18 (UTC) · 155520 aligned 5m bars · breakeven 52.6% · pivots: strength 3, ≤ 6 bars old
 
 The plan
   all lead moves             n=3085  win  49.2%  (95% floor  47.4%)  avg  -0.016%  no edge
@@ -369,6 +409,17 @@ Did the lead actually lead?
 Direction
   UP                         n=1506  win  48.9%  (95% floor  46.4%)  avg  -0.012%  no edge
   DOWN                       n=1579  win  49.4%  (95% floor  46.9%)  avg  -0.019%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2025-06-26) n=1086  win  46.9%  (95% floor  43.9%)  avg  -0.072%  no edge
+    oldest third · UP        n= 530  win  46.6%  (95% floor  42.4%)  avg  -0.074%  no edge
+    oldest third · DOWN      n= 556  win  47.1%  (95% floor  43.0%)  avg  -0.070%  no edge
+  middle third (from 2025-12-23) n=1249  win  49.6%  (95% floor  46.8%)  avg   0.005%  no edge
+    middle third · UP        n= 621  win  48.8%  (95% floor  44.9%)  avg   0.015%  no edge
+    middle third · DOWN      n= 628  win  50.3%  (95% floor  46.4%)  avg  -0.004%  no edge
+  newest third (from 2026-06-21) n= 750  win  51.9%  (95% floor  48.3%)  avg   0.031%  no edge
+    newest third · UP        n= 355  win  52.7%  (95% floor  47.5%)  avg   0.032%  unproven
+    newest third · DOWN      n= 395  win  51.1%  (95% floor  46.2%)  avg   0.030%  no edge
 
 Session
   Asia                       n= 652  win  49.5%  (95% floor  45.7%)  avg  -0.005%  no edge
@@ -429,8 +480,7 @@ Per call direction, by third of the period and FX weekend (extra section; same e
 
 ═══════ Lead-lag · USDTEUR → ETHUSDT ═══════
 USDTEUR moves ≥ 0.10% in 60m → does ETHUSDT settle the OPPOSITE way 60m later? (--invert-lead)
-period 2024-01-03 → 2025-06-26 (UTC)
-155520 aligned 5m bars · breakeven 52.6% · pivots: strength 3, ≤ 6 bars old
+period 2024-01-03 → 2025-06-26 (UTC) · 155520 aligned 5m bars · breakeven 52.6% · pivots: strength 3, ≤ 6 bars old
 
 The plan
   all lead moves             n=3523  win  49.8%  (95% floor  48.2%)  avg  -0.008%  no edge
@@ -449,6 +499,17 @@ Did the lead actually lead?
 Direction
   UP                         n=1794  win  51.4%  (95% floor  49.1%)  avg  -0.007%  no edge
   DOWN                       n=1729  win  48.2%  (95% floor  45.8%)  avg  -0.008%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2024-01-03) n= 771  win  51.8%  (95% floor  48.2%)  avg   0.024%  no edge
+    oldest third · UP        n= 386  win  53.9%  (95% floor  48.9%)  avg   0.029%  unproven
+    oldest third · DOWN      n= 385  win  49.6%  (95% floor  44.6%)  avg   0.020%  no edge
+  middle third (from 2024-07-01) n= 965  win  49.3%  (95% floor  46.2%)  avg  -0.020%  no edge
+    middle third · UP        n= 466  win  49.4%  (95% floor  44.8%)  avg  -0.016%  no edge
+    middle third · DOWN      n= 499  win  49.3%  (95% floor  44.9%)  avg  -0.024%  no edge
+  newest third (from 2024-12-28) n=1787  win  49.3%  (95% floor  47.0%)  avg  -0.015%  no edge
+    newest third · UP        n= 942  win  51.5%  (95% floor  48.3%)  avg  -0.017%  no edge
+    newest third · DOWN      n= 845  win  46.9%  (95% floor  43.5%)  avg  -0.012%  no edge
 
 Session
   Asia                       n= 788  win  50.6%  (95% floor  47.1%)  avg  -0.005%  no edge
@@ -509,8 +570,7 @@ Per call direction, by third of the period and FX weekend (extra section; same e
 
 ═══════ Lead-lag · USDTEUR → ETHUSDT ═══════
 USDTEUR moves ≥ 0.10% in 120m → does ETHUSDT settle the OPPOSITE way 120m later? (--invert-lead)
-period 2025-06-26 → 2026-12-18 (UTC)
-155520 aligned 5m bars · breakeven 52.6% · pivots: strength 3, ≤ 6 bars old
+period 2025-06-26 → 2026-12-18 (UTC) · 155520 aligned 5m bars · breakeven 52.6% · pivots: strength 3, ≤ 6 bars old
 
 The plan
   all lead moves             n=2705  win  50.6%  (95% floor  48.8%)  avg   0.014%  no edge
@@ -529,6 +589,17 @@ Did the lead actually lead?
 Direction
   UP                         n=1290  win  51.0%  (95% floor  48.3%)  avg   0.003%  no edge
   DOWN                       n=1415  win  50.3%  (95% floor  47.7%)  avg   0.023%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2025-06-26) n= 970  win  49.0%  (95% floor  45.8%)  avg  -0.014%  no edge
+    oldest third · UP        n= 480  win  49.4%  (95% floor  44.9%)  avg  -0.003%  no edge
+    oldest third · DOWN      n= 490  win  48.6%  (95% floor  44.2%)  avg  -0.026%  no edge
+  middle third (from 2025-12-23) n= 989  win  50.9%  (95% floor  47.7%)  avg   0.013%  no edge
+    middle third · UP        n= 470  win  49.4%  (95% floor  44.9%)  avg  -0.023%  no edge
+    middle third · DOWN      n= 519  win  52.2%  (95% floor  47.9%)  avg   0.045%  no edge
+  newest third (from 2026-06-21) n= 746  win  52.5%  (95% floor  49.0%)  avg   0.052%  no edge
+    newest third · UP        n= 340  win  55.6%  (95% floor  50.3%)  avg   0.049%  unproven
+    newest third · DOWN      n= 406  win  50.0%  (95% floor  45.2%)  avg   0.054%  no edge
 
 Session
   Asia                       n= 685  win  47.7%  (95% floor  44.0%)  avg   0.013%  no edge
@@ -589,8 +660,7 @@ Per call direction, by third of the period and FX weekend (extra section; same e
 
 ═══════ Lead-lag · USDTEUR → ETHUSDT ═══════
 USDTEUR moves ≥ 0.10% in 120m → does ETHUSDT settle the OPPOSITE way 120m later? (--invert-lead)
-period 2024-01-03 → 2025-06-26 (UTC)
-155520 aligned 5m bars · breakeven 52.6% · pivots: strength 3, ≤ 6 bars old
+period 2024-01-03 → 2025-06-26 (UTC) · 155520 aligned 5m bars · breakeven 52.6% · pivots: strength 3, ≤ 6 bars old
 
 The plan
   all lead moves             n=2767  win  51.3%  (95% floor  49.5%)  avg   0.014%  no edge
@@ -609,6 +679,17 @@ Did the lead actually lead?
 Direction
   UP                         n=1414  win  52.3%  (95% floor  49.7%)  avg   0.008%  no edge
   DOWN                       n=1353  win  50.3%  (95% floor  47.6%)  avg   0.020%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2024-01-03) n= 691  win  52.4%  (95% floor  48.7%)  avg   0.070%  no edge
+    oldest third · UP        n= 357  win  53.2%  (95% floor  48.0%)  avg   0.054%  unproven
+    oldest third · DOWN      n= 334  win  51.5%  (95% floor  46.2%)  avg   0.087%  no edge
+  middle third (from 2024-07-01) n= 818  win  52.7%  (95% floor  49.3%)  avg   0.004%  unproven
+    middle third · UP        n= 397  win  53.1%  (95% floor  48.2%)  avg   0.019%  unproven
+    middle third · DOWN      n= 421  win  52.3%  (95% floor  47.5%)  avg  -0.010%  no edge
+  newest third (from 2024-12-28) n=1258  win  49.8%  (95% floor  47.1%)  avg  -0.011%  no edge
+    newest third · UP        n= 660  win  51.4%  (95% floor  47.6%)  avg  -0.023%  no edge
+    newest third · DOWN      n= 598  win  48.2%  (95% floor  44.2%)  avg   0.003%  no edge
 
 Session
   Asia                       n= 717  win  49.0%  (95% floor  45.3%)  avg  -0.023%  no edge
