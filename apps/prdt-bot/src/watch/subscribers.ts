@@ -200,7 +200,7 @@ export const QUIET_TIP_MS = 24 * 3_600_000;
  * about so it reads well on its own days after the last.
  */
 export const TIPS: readonly string[] = [
-  "💡 Quiet day — that's normal. An alert needs CORE and BTC or ETH to drop together in 30 minutes; some days that never happens. No alert is better than a weak one.",
+  "💡 Quiet day — that's normal. An alert needs one particular kind of sharp 30-minute move in BTC or ETH, and some days it never happens. No alert is better than a weak one.",
   "💡 Keep your own record: reply won, lost or missed to any alert (✅ / ❌ work too). Reply undo to clear it. After each call settles I'll show your running tally.",
   "💡 Timing matters: the edge is in entering within a couple of minutes of the alert. If you see it 5+ minutes late, skipping it is usually the better bet.",
   "💡 Every alert gets a follow-up under it once the round settles, showing how it played out. If a bet starts going badly against you mid-round, you'll get a short warning too.",

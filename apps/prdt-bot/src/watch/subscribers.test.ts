@@ -215,3 +215,10 @@ describe("quiet-day tips", () => {
     expect(tg.sent.filter((m) => m["chat_id"] === OWNER)).toEqual([]);
   });
 });
+
+describe("subscriber texts", () => {
+  it("welcome, purge and tips never mention CORE", async () => {
+    const { WELCOME, PURGE_ASK, TIPS, purgeDone } = await import("./subscribers.js");
+    for (const t of [WELCOME, PURGE_ASK, ...TIPS, purgeDone({ subscribed: true, deliveries: 1, outcomes: 1 })]) expect(t).not.toMatch(/core/i);
+  });
+});

@@ -489,8 +489,11 @@ export class FadeWatcher {
   /** Send to one subscriber; if they blocked the bot, delete their data. Returns the message id. */
   private async sendToSubscriber(chatId: string, text: string, replyTo?: number): Promise<number | undefined> {
     if (this.inbox === null || this.subscribers === null) return undefined;
+    const clean = hideLeadFrom(text, this.cfg.lead);
+    if (clean !== text) console.error("[fadewatch] a subscriber message named the lead — those lines were dropped");
+    if (clean.trim() === "") return undefined;
     try {
-      return await this.inbox.sendTo(chatId, text, replyTo);
+      return await this.inbox.sendTo(chatId, clean, replyTo);
     } catch (err) {
       if (FadeWatcher.isGone(err)) {
         this.subscribers.purge(chatId);
@@ -814,6 +817,7 @@ export class FadeWatcher {
           leadMovePct: this.cfg.params.leadMovePct,
           ...(this.cfg.backtestBlowoutRate[call.symbol] === undefined ? {} : { backtestBlowoutRate: this.cfg.backtestBlowoutRate[call.symbol]! }),
           ...(theirs === undefined ? {} : { yourAnswer: theirs }),
+          hideLead: true,
         });
       });
     }
@@ -1038,7 +1042,13 @@ export class FadeWatcher {
         ...(confirm === null ? {} : { confirm: { symbol: confirm.symbol, pct: confirmPct } }),
         ...(band === undefined ? {} : { band }),
       });
-      await this.broadcastAlert(alert, callKey({ symbol, barClose: sig.barClose }), now);
+      // Subscribers aren't told what the lead is: drop it from the "why".
+      const leadPart = `${tag(this.cfg.lead)} ${signedPct(sig.leadPct)} and `;
+      const setupDid = (bt === undefined ? `This setup tends to reverse.` : `This setup ${did}`);
+      const subReason = alert.reason
+        .replace(leadPart, "")
+        .replace(bt === undefined ? `Joint ${what} like this tend to reverse.` : `Joint ${what} like this ${did}`, setupDid);
+      await this.broadcastAlert({ ...alert, reason: subReason }, callKey({ symbol, barClose: sig.barClose }), now);
     }
     // Open calls going against you: one warning each, no daily cap.
     try {
@@ -1250,6 +1260,20 @@ export const VA_FADE_30M_SHADOW: ShadowRule = {
     };
   },
 };
+
+/**
+ * Safety net for messages to subscribers: drop any line that names the lead
+ * asset (e.g. "CORE"), so a message built elsewhere can never leak it.
+ */
+export function hideLeadFrom(text: string, lead: string): string {
+  const name = lead.replace(/(USDT|USDC|USD)$/, "");
+  if (name === "") return text;
+  const re = new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
+  return text
+    .split("\n")
+    .filter((line) => !re.test(line))
+    .join("\n");
+}
 
 /** Build the watcher config from env, with the backtested defaults. */
 export function fadeWatchConfigFromEnv(opts: { lead: string; breakeven: number }): FadeWatchConfig {
