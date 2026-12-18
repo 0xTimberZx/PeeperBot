@@ -29,7 +29,7 @@ describe("SubscriberStore", () => {
     expect(readFileSync(p, "utf8")).not.toContain(SUB);
 
     const again = new SubscriberStore(p, "key");
-    expect(again.list()).toEqual([{ chatId: SUB, joinedAt: 1000 }]);
+    expect(again.list()).toEqual([{ chatId: SUB, joinedAt: 1000, lastContactAt: 1000 }]);
     expect(again.deliveriesOf("BTCUSDT@1")).toHaveLength(1);
     expect(again.outcomesOf(SUB)).toEqual([{ ts: 1, symbol: "BTCUSDT", barClose: 1, outcome: "won", text: "won", sourceMessageId: 9 }]);
 
@@ -182,5 +182,36 @@ describe("FadeWatcher with direct-message subscribers", () => {
     await w.checkReplies(0);
     expect(String(tg.sent[0]!["text"])).toContain("owner chat");
     expect(String(tg.sent[1]!["text"])).toContain("aren't switched on");
+  });
+});
+
+describe("quiet-day tips", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const H = 3_600_000;
+
+  it("one tip after 24h with no alert, in order, never to the owner, none after the last", async () => {
+    const { TIPS } = await import("./subscribers.js");
+    const dir = mkdtempSync(join(tmpdir(), "fadetips-"));
+    const store = new SubscriberStore(join(dir, "subs.enc.json"), "key");
+    store.add(SUB, 0);
+    store.add(OWNER, 0); // even if the owner pressed Start somehow, they get no tips
+    const tg = fakeTelegram();
+    const w = await watcherWith(dir, store);
+
+    expect(await w.sendQuietTips(23 * H)).toBe(0); // not quiet long enough
+    expect(await w.sendQuietTips(24 * H)).toBe(1);
+    expect(tg.sent.at(-1)).toMatchObject({ chat_id: SUB, text: TIPS[0] });
+    expect(await w.sendQuietTips(30 * H)).toBe(0); // one per quiet stretch
+
+    // An alert resets the clock.
+    store.recordDelivery({ key: "k", chatId: SUB, messageId: 1, ts: 40 * H }, 40 * H);
+    expect(await w.sendQuietTips(60 * H)).toBe(0);
+    expect(await w.sendQuietTips(64 * H)).toBe(1);
+    expect(tg.sent.at(-1)).toMatchObject({ text: TIPS[1] });
+
+    // Run through the rest; after the last tip, nothing more.
+    for (let i = 2, t = 88 * H; i < TIPS.length; i++, t += 24 * H) expect(await w.sendQuietTips(t)).toBe(1);
+    expect(await w.sendQuietTips(10_000 * H)).toBe(0);
+    expect(tg.sent.filter((m) => m["chat_id"] === OWNER)).toEqual([]);
   });
 });

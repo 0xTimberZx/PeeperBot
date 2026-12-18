@@ -693,6 +693,29 @@ export class FadeWatcher {
     } catch (err) {
       console.error("[fadewatch] sandwich check failed:", (err as Error).message);
     }
+    try {
+      await this.sendQuietTips(now);
+    } catch (err) {
+      console.error("[fadewatch] tip check failed:", (err as Error).message);
+    }
+  }
+
+  /**
+   * Subscribers (never the owner) who've had no alert for 24 hours get one
+   * tip about using the bot; at most one per quiet stretch, each tip once.
+   */
+  async sendQuietTips(now: number): Promise<number> {
+    if (this.subscribers === null || this.inbox === null || this.cfg.quiet === true) return 0;
+    let sent = 0;
+    for (const { chatId, tip } of this.subscribers.dueForTip(now)) {
+      if (chatId === this.inbox.chatId) continue;
+      const id = await this.sendToSubscriber(chatId, tip);
+      if (id === undefined) continue; // failed (or they blocked the bot and were purged): try again later
+      this.subscribers.markTipSent(chatId, now);
+      sent++;
+    }
+    if (sent > 0) console.log(`[fadewatch] sent a quiet-day tip to ${sent} subscriber(s)`);
+    return sent;
   }
 
   /**
