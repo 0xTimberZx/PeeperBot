@@ -61,10 +61,13 @@ interface ExchangeSource {
   fetchPage(opts: PageOpts): Promise<Candle[]>;
 }
 
-/** Split a Binance-style symbol into base/quote, e.g. BTCUSDT -> [BTC, USDT]. */
+/**
+ * Split a Binance-style symbol into base/quote, e.g. BTCUSDT -> [BTC, USDT].
+ * EUR is a quote too, so USDTEUR -> [USDT, EUR] (OKX USDT-EUR, a dollar-vs-euro proxy).
+ */
 function splitSymbol(symbol: string): { base: string; quote: string } {
   const s = symbol.toUpperCase();
-  const m = s.match(/^(.*?)(USDT|USDC|BUSD|FDUSD|TUSD|DAI|USD)$/);
+  const m = s.match(/^(.*?)(USDT|USDC|BUSD|FDUSD|TUSD|DAI|USD|EUR)$/);
   if (m && m[1] && m[2]) return { base: m[1], quote: m[2] };
   return { base: s, quote: "USDT" };
 }

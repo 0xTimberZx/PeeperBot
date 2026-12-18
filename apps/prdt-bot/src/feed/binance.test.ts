@@ -102,6 +102,21 @@ describe("feed sources", () => {
     expect(urls.some((u) => u.includes("instId=CORE-USDT-SWAP"))).toBe(false);
   });
 
+  it("reads a EUR-quoted symbol as OKX <base>-EUR (USDTEUR → USDT-EUR)", async () => {
+    process.env.FEED_SOURCE = "okx";
+    process.env.FEED_FALLBACKS = "";
+    const urls: string[] = [];
+    stubFetch((url) => {
+      urls.push(url);
+      return { ok: true, body: { code: "0", data: [["60000", "0.93", "0.931", "0.929", "0.93", "10", "0", "0", "1"]] } };
+    });
+    const c = await fetchKlines({ symbol: "USDTEUR", interval: "5m", limit: 1 });
+    expect(c[0]!.close).toBe(0.93);
+    expect(urls.some((u) => u.includes("instId=USDT-EUR&"))).toBe(true);
+    await fetchKlines({ symbol: "BTCUSDT", interval: "5m", limit: 1 });
+    expect(urls.some((u) => u.includes("instId=BTC-USDT&"))).toBe(true); // USDT pairs unchanged
+  });
+
   it("normalizes Bybit newest-first rows into ascending candles", async () => {
     process.env.FEED_SOURCE = "bybit";
     process.env.FEED_FALLBACKS = "";

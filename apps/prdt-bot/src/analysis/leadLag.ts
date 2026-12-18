@@ -26,6 +26,11 @@ export interface LeadLagParams {
   pivotMaxAgeBars: number;
   /** BTC moved less than this the lead's way over the window => the lead "led". */
   btcFlatPct: number;
+  /**
+   * Bet AGAINST the lead's move instead of with it (e.g. a dollar index: dollar
+   * up → call the coin DOWN). Omitted/false = follow the lead, as before.
+   */
+  invertLead?: boolean;
 }
 
 export const DEFAULT_LEADLAG_PARAMS: LeadLagParams = {
@@ -43,7 +48,7 @@ export type Timing = "led" | "concurrent";
 
 export interface LeadLagEvent {
   time: number; // close time of the signal bar (ms)
-  dir: Dir; // direction of the lead asset's move = the BTC call
+  dir: Dir; // the BTC call: the lead's direction (opposite it with invertLead)
   leadPct: number; // lead asset's move over the window (signed)
   btcLeadPct: number; // BTC's own move over the same window (signed)
   pivot: PivotState;
@@ -157,7 +162,7 @@ export function findEvents(
       i++;
       continue;
     }
-    const dir: Dir = leadPct > 0 ? "UP" : "DOWN";
+    const dir: Dir = (leadPct > 0) !== (params.invertLead === true) ? "UP" : "DOWN";
     const sign = dir === "UP" ? 1 : -1;
     const btcNow = btc[i]!.close;
     const btcLeadPct = btcNow / btc[i - w]!.close - 1;
@@ -269,7 +274,7 @@ function row(label: string, b: Bucket, breakeven: number): string {
 
 export function formatLeadLag(
   report: LeadLagReport,
-  opts: { lead: string; follow: string; barMin: number; breakeven: number }
+  opts: { lead: string; follow: string; barMin: number; breakeven: number; period?: string }
 ): string {
   const { params: p } = report;
   const mins = p.windowBars * opts.barMin;
@@ -277,7 +282,10 @@ export function formatLeadLag(
   const r = (label: string, b: Bucket): string => row(label, b, be);
   return [
     `═══════ Lead-lag · ${opts.lead} → ${opts.follow} ═══════`,
-    `${opts.lead} moves ≥ ${pct(p.minLeadPct, 2)} in ${mins}m → does ${opts.follow} settle the same way ${mins}m later?`,
+    p.invertLead === true
+      ? `${opts.lead} moves ≥ ${pct(p.minLeadPct, 2)} in ${mins}m → does ${opts.follow} settle the OPPOSITE way ${mins}m later? (--invert-lead)`
+      : `${opts.lead} moves ≥ ${pct(p.minLeadPct, 2)} in ${mins}m → does ${opts.follow} settle the same way ${mins}m later?`,
+    ...(opts.period === undefined ? [] : [opts.period]),
     `${report.bars} aligned ${opts.barMin}m bars · breakeven ${pct(be)} · pivots: strength ${p.pivotStrength}, ≤ ${p.pivotMaxAgeBars} bars old`,
     "",
     "The plan",
