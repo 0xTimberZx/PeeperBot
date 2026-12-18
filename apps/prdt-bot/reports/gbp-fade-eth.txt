@@ -1,0 +1,1592 @@
+# GBP/USD as a lead for ETHUSDT · fade (GBP and the coin both dump over W -> bet the coin UP for W; mirror: both pump -> DOWN)
+# Instrument: Gate USDT-margined GBP/USD perpetual GBPUSD_USDT, read as its INDEX price candles (contract
+#   index_GBPUSD_USDT) via the new feed option GATE_FUTURES=GBPUSDUSDT GATE_FUTURES_PRICE=index.
+#   Gate's index for this contract has 5 equal-weight (0.2) constituents per /index_constituents at run time:
+#   BitgetIndex, BybitIndex, GateFutures (GBPUSD_USDT), GateTradFi (GBP_USD), Hyperliquid:XYZ (GBP_USDT).
+#   Why the index and not the traded price: over the same span the perp's LAST price was flat (high==low) on
+#   77.2% of 15m bars with zero volume on 69.4% (96.2% / 93.0% on 5m), so its "moves" are sporadic prints.
+#   The index had 0 timestamp gaps and 0.4% flat 15m bars (43 / 9,995).
+# Where it was found: OKX lists no GBP instrument (spot, SWAP, futures checked); Bybit's API answers 403
+#   (CloudFront country block) from this container, so it could not be checked; KuCoin spot + futures list no
+#   GBP pair; Gate spot has none, Gate USDT futures has GBPUSD_USDT (launched 2026-01-27 per launch_time).
+# History limit: Gate serves only the most recent 10,000 candles per interval. Earliest 5m candle available:
+#   2026-11-13 08:50 UTC (~35 days) -- too short. These runs use 15m bars (earliest 2026-09-04 23:00 UTC),
+#   so W = 15/30/60/120m = 1/2/4/8 bars and every entry/settle is on a 15m boundary.
+#   Far under 1,080 days, so: full history (--days 104) + older half (--days 52 --skip-days 52) + recent half
+#   (--days 52). Real ranges (the "period" line of each run): full 2026-09-05 -> 2026-12-18, older half
+#   2026-09-05 -> 2026-10-27, recent half 2026-10-27 -> 2026-12-18 (UTC). Runs made 2026-12-18 ~02:00-03:00 UTC.
+# Trading hours: the index prints 24/7 including weekends (flat 15m bars: Sat 2%, Sun 1%, weekdays ~0%).
+#   Interbank FX is shut ~Fri 22:00 -> Sun 22:00 UTC (~29% of bars); in that gap the index is driven by the
+#   crypto-venue GBP perps only, which can drift WITH crypto. That can inflate same-direction co-movement
+#   in the lead-lag test and adds noise to "GBP moved" signals; results are not split by FX hours here.
+# Targets: BTC-USDT / ETH-USDT OKX spot (FEED_SOURCE=okx; the '[feed] ... fallback source "gate"' line is the
+#   GBP leg falling through OKX, which has no GBP contract, to Gate).
+# Lead-move thresholds (--min-move / --lead-move) = ~90th percentile of the index's |move| over each window
+#   on these 15m bars: W15 0.04% (p90 0.042), W30 0.06% (p90 0.060), W60 0.08% (p90 0.085), W120 0.12%
+#   (p90 0.124); each run's sweep spans ~p75 to ~p99. Fade --own-move scales the live CORE rule (0.15% over
+#   30m): 0.10 / 0.15 / 0.20 / 0.30% for W15 / 30 / 60 / 120; --hold = --window.
+# Env: NODE_USE_ENV_PROXY=1 FEED_SOURCE=okx FEED_FALLBACKS=gate GATE_FUTURES=GBPUSDUSDT GATE_FUTURES_PRICE=index
+# Data: real exchange candles only, nothing estimated. Breakeven 52.6% (1.9x); a flat settle is a loss.
+# Summary (copied from the runs below; floor = Wilson 95% lower bound; thirds = win/floor % per third)
+#  bet          W     period       headline                         oldest   middle   newest
+#  UP (dump)    15m   full         n= 251  win  53.8%  floor  47.6%    51/41   58/46   54/44
+#  UP (dump)    15m   older-half   n= 115  win  51.3%  floor  42.3%    51/37   51/37   52/34
+#  UP (dump)    15m   recent-half  n= 136  win  55.9%  floor  47.5%    62/46   58/44   49/36
+#  UP (dump)    30m   full         n= 171  win  45.6%  floor  38.3%    52/39   45/31   41/30
+#  UP (dump)    30m   older-half   n=  78  win  47.4%  floor  36.7%    56/37   49/33   31/14
+#  UP (dump)    30m   recent-half  n=  93  win  44.1%  floor  34.4%    54/35   45/28   38/24
+#  UP (dump)    60m   full         n= 146  win  51.4%  floor  43.3%    49/36   62/46   47/34
+#  UP (dump)    60m   older-half   n=  63  win  50.8%  floor  38.8%    65/43   41/26   50/27
+#  UP (dump)    60m   recent-half  n=  81  win  53.1%  floor  42.3%    70/49   64/44   33/20
+#  UP (dump)    120m  full         n=  90  win  41.1%  floor  31.5%    50/33   44/27   31/19
+#  UP (dump)    120m  older-half   n=  39  win  51.3%  floor  36.2%    75/47   33/16   56/27
+#  UP (dump)    120m  recent-half  n=  50  win  32.0%  floor  20.8%    33/15   50/27   19/ 8
+#  DOWN (pump)  15m   full         n= 205  win  53.2%  floor  46.3%    52/41   49/36   56/46
+#  DOWN (pump)  15m   older-half   n=  95  win  49.5%  floor  39.6%    57/39   48/33   44/26
+#  DOWN (pump)  15m   recent-half  n= 111  win  55.9%  floor  46.6%    54/36   56/40   57/43
+#  DOWN (pump)  30m   full         n= 139  win  46.0%  floor  38.0%    49/36   42/28   46/33
+#  DOWN (pump)  30m   older-half   n=  68  win  47.1%  floor  35.7%    42/26   56/37   40/20
+#  DOWN (pump)  30m   recent-half  n=  71  win  45.1%  floor  34.0%    44/26   53/32   41/26
+#  DOWN (pump)  60m   full         n= 115  win  46.1%  floor  37.3%    43/30   47/30   49/34
+#  DOWN (pump)  60m   older-half   n=  59  win  42.4%  floor  30.6%    36/20   50/31   40/20
+#  DOWN (pump)  60m   recent-half  n=  56  win  50.0%  floor  37.3%    53/30   65/41   38/21
+#  DOWN (pump)  120m  full         n=  65  win  47.7%  floor  36.0%    52/32   50/29   42/26
+#  DOWN (pump)  120m  older-half   n=  29  win  51.7%  floor  34.4%    25/ 7   69/42   50/22
+#  DOWN (pump)  120m  recent-half  n=  36  win  44.4%  floor  29.5%    50/24   56/27   35/17
+#  Nothing has a 95% floor above 52.6% in any period, let alone every half and third.
+
+################ W=15m · side=dump · full (--days 104) ################
+
+> peeperbot@0.0.0 bot:fade
+> npm run fade --workspace=apps/prdt-bot -- --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 15 --hold 15 --lead-move 0.04 --own-move 0.10 --side dump --sweep 0.02,0.03,0.04,0.06,0.08,0.10 --hold-sweep 15,30,60,120 --days 104
+
+
+> @peeperbot/prdt-bot@0.0.0 fade
+> tsx src/cli.ts fade --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 15 --hold 15 --lead-move 0.04 --own-move 0.10 --side dump --sweep 0.02,0.03,0.04,0.06,0.08,0.10 --hold-sweep 15,30,60,120 --days 104
+
+[fade] fetching 9984 × 15m bars each for GBPUSDUSDT, ETHUSDT…
+[feed] primary unavailable; using fallback source "gate"
+
+═══════ Fade · GBPUSDUSDT confirms → ETHUSDT ═══════
+GBPUSDUSDT dumped ≥ 0.04% and ETHUSDT dumped ≥ 0.10% over 15m → bet UP on ETHUSDT for 15m
+period 2026-09-05 → 2026-12-18 (UTC) · 9984 aligned 15m bars · breakeven 52.6% · 2.4 trades/day
+
+The plan
+  all setups                         n=  251  win  53.8%  (95% floor  47.6%)  avg  -0.019%  unproven
+
+Does it hold in every third of the period?
+  oldest third (from 2026-09-05)     n=   90  win  51.1%  (95% floor  41.0%)  avg  -0.010%  no edge
+  middle third (from 2026-10-09)     n=   62  win  58.1%  (95% floor  45.7%)  avg   0.025%  unproven
+  newest third (from 2026-11-13)     n=   99  win  53.5%  (95% floor  43.8%)  avg  -0.053%  unproven
+
+Bet direction
+  UP   (after a joint dump)          n=  251  win  53.8%  (95% floor  47.6%)  avg  -0.019%  unproven
+  DOWN (after a joint pump)          —
+
+Session
+  Asia                               n=   34  win  58.8%  (95% floor  42.2%)  avg  -0.114%  unproven
+  London                             n=   81  win  46.9%  (95% floor  36.4%)  avg  -0.045%  no edge
+  NY                                 n=  136  win  56.6%  (95% floor  48.2%)  avg   0.021%  unproven
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=   85   33.9% of trades
+  scraped a win                      n=   50   19.9% of trades
+  narrow loss                        n=   26   10.4% of trades
+  was right, then gave it back       n=   37   14.7% of trades
+  loss                               n=   44   17.5% of trades
+  complete blowout                   n=    9    3.6% of trades
+
+Controls
+  ETHUSDT moved, GBPUSDUSDT did NOT confirm n= 2690  win  51.5%  (95% floor  49.6%)  avg  -0.009%  no edge
+  ETHUSDT closes up over any 15m            49.3%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by GBPUSDUSDT move size (breakeven 52.6%)
+  ≥ 0.02%     49.3% (n=594, floor 45.3%)
+  ≥ 0.03%     52.4% (n=374, floor 47.3%)
+  ≥ 0.04%     53.8% (n=251, floor 47.6%)
+  ≥ 0.06%     50.5% (n=109, floor 41.2%)
+  ≥ 0.08%      49.1% (n=53, floor 36.1%)
+  ≥ 0.1%       58.3% (n=24, floor 38.8%)
+
+ETHUSDT by hold time
+  15m         53.8% (n=251, floor 47.6%)
+  30m         53.4% (n=234, floor 47.0%)
+  60m         48.8% (n=211, floor 42.2%)
+  120m        45.6% (n=182, floor 38.5%)
+
+
+################ W=15m · side=dump · older-half (--days 52 --skip-days 52) ################
+
+> peeperbot@0.0.0 bot:fade
+> npm run fade --workspace=apps/prdt-bot -- --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 15 --hold 15 --lead-move 0.04 --own-move 0.10 --side dump --sweep 0.02,0.03,0.04,0.06,0.08,0.10 --hold-sweep 15,30,60,120 --days 52 --skip-days 52
+
+
+> @peeperbot/prdt-bot@0.0.0 fade
+> tsx src/cli.ts fade --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 15 --hold 15 --lead-move 0.04 --own-move 0.10 --side dump --sweep 0.02,0.03,0.04,0.06,0.08,0.10 --hold-sweep 15,30,60,120 --days 52 --skip-days 52
+
+[fade] fetching 4992 × 15m bars each for GBPUSDUSDT, ETHUSDT…
+[feed] primary unavailable; using fallback source "gate"
+
+═══════ Fade · GBPUSDUSDT confirms → ETHUSDT ═══════
+GBPUSDUSDT dumped ≥ 0.04% and ETHUSDT dumped ≥ 0.10% over 15m → bet UP on ETHUSDT for 15m
+period 2026-09-05 → 2026-10-27 (UTC) · 4992 aligned 15m bars · breakeven 52.6% · 2.2 trades/day
+
+The plan
+  all setups                         n=  115  win  51.3%  (95% floor  42.3%)  avg  -0.002%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2026-09-05)     n=   43  win  51.2%  (95% floor  36.8%)  avg  -0.008%  no edge
+  middle third (from 2026-09-22)     n=   47  win  51.1%  (95% floor  37.2%)  avg  -0.012%  no edge
+  newest third (from 2026-10-09)     n=   25  win  52.0%  (95% floor  33.5%)  avg   0.028%  no edge
+
+Bet direction
+  UP   (after a joint dump)          n=  115  win  51.3%  (95% floor  42.3%)  avg  -0.002%  no edge
+  DOWN (after a joint pump)          —
+
+Session
+  Asia                               n=   16  win  68.8%  (95% floor  44.4%)  avg   0.033%  unproven
+  London                             n=   41  win  36.6%  (95% floor  23.6%)  avg  -0.053%  no edge
+  NY                                 n=   58  win  56.9%  (95% floor  44.1%)  avg   0.024%  unproven
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=   41   35.7% of trades
+  scraped a win                      n=   18   15.7% of trades
+  narrow loss                        n=   10    8.7% of trades
+  was right, then gave it back       n=   22   19.1% of trades
+  loss                               n=   19   16.5% of trades
+  complete blowout                   n=    5    4.3% of trades
+
+Controls
+  ETHUSDT moved, GBPUSDUSDT did NOT confirm n= 1165  win  51.0%  (95% floor  48.1%)  avg  -0.004%  no edge
+  ETHUSDT closes up over any 15m            50.1%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by GBPUSDUSDT move size (breakeven 52.6%)
+  ≥ 0.02%     46.4% (n=278, floor 40.6%)
+  ≥ 0.03%     50.9% (n=173, floor 43.5%)
+  ≥ 0.04%     51.3% (n=115, floor 42.3%)
+  ≥ 0.06%      43.8% (n=48, floor 30.7%)
+  ≥ 0.08%      42.9% (n=21, floor 24.5%)
+  ≥ 0.1%       60.0% (n=10, floor 31.3%)
+
+ETHUSDT by hold time
+  15m         51.3% (n=115, floor 42.3%)
+  30m         55.6% (n=108, floor 46.2%)
+  60m          50.0% (n=96, floor 40.2%)
+  120m         46.5% (n=86, floor 36.3%)
+
+
+################ W=15m · side=dump · recent-half (--days 52) ################
+
+> peeperbot@0.0.0 bot:fade
+> npm run fade --workspace=apps/prdt-bot -- --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 15 --hold 15 --lead-move 0.04 --own-move 0.10 --side dump --sweep 0.02,0.03,0.04,0.06,0.08,0.10 --hold-sweep 15,30,60,120 --days 52
+
+
+> @peeperbot/prdt-bot@0.0.0 fade
+> tsx src/cli.ts fade --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 15 --hold 15 --lead-move 0.04 --own-move 0.10 --side dump --sweep 0.02,0.03,0.04,0.06,0.08,0.10 --hold-sweep 15,30,60,120 --days 52
+
+[fade] fetching 4992 × 15m bars each for GBPUSDUSDT, ETHUSDT…
+[feed] primary unavailable; using fallback source "gate"
+
+═══════ Fade · GBPUSDUSDT confirms → ETHUSDT ═══════
+GBPUSDUSDT dumped ≥ 0.04% and ETHUSDT dumped ≥ 0.10% over 15m → bet UP on ETHUSDT for 15m
+period 2026-10-27 → 2026-12-18 (UTC) · 4992 aligned 15m bars · breakeven 52.6% · 2.6 trades/day
+
+The plan
+  all setups                         n=  136  win  55.9%  (95% floor  47.5%)  avg  -0.033%  unproven
+
+Does it hold in every third of the period?
+  oldest third (from 2026-10-27)     n=   37  win  62.2%  (95% floor  46.1%)  avg   0.023%  unproven
+  middle third (from 2026-11-13)     n=   48  win  58.3%  (95% floor  44.3%)  avg   0.023%  unproven
+  newest third (from 2026-11-30)     n=   51  win  49.0%  (95% floor  35.9%)  avg  -0.126%  no edge
+
+Bet direction
+  UP   (after a joint dump)          n=  136  win  55.9%  (95% floor  47.5%)  avg  -0.033%  unproven
+  DOWN (after a joint pump)          —
+
+Session
+  Asia                               n=   18  win  50.0%  (95% floor  29.0%)  avg  -0.245%  no edge
+  London                             n=   40  win  57.5%  (95% floor  42.2%)  avg  -0.037%  unproven
+  NY                                 n=   78  win  56.4%  (95% floor  45.4%)  avg   0.018%  unproven
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=   44   32.4% of trades
+  scraped a win                      n=   32   23.5% of trades
+  narrow loss                        n=   16   11.8% of trades
+  was right, then gave it back       n=   15   11.0% of trades
+  loss                               n=   25   18.4% of trades
+  complete blowout                   n=    4    2.9% of trades
+
+Controls
+  ETHUSDT moved, GBPUSDUSDT did NOT confirm n= 1524  win  51.9%  (95% floor  49.4%)  avg  -0.013%  no edge
+  ETHUSDT closes up over any 15m            48.5%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by GBPUSDUSDT move size (breakeven 52.6%)
+  ≥ 0.02%     52.1% (n=317, floor 46.6%)
+  ≥ 0.03%     53.7% (n=201, floor 46.8%)
+  ≥ 0.04%     55.9% (n=136, floor 47.5%)
+  ≥ 0.06%      55.7% (n=61, floor 43.3%)
+  ≥ 0.08%      53.1% (n=32, floor 36.4%)
+  ≥ 0.1%       57.1% (n=14, floor 32.6%)
+
+ETHUSDT by hold time
+  15m         55.9% (n=136, floor 47.5%)
+  30m         51.6% (n=126, floor 42.9%)
+  60m         47.8% (n=115, floor 38.9%)
+  120m         44.8% (n=96, floor 35.2%)
+
+
+################ W=30m · side=dump · full (--days 104) ################
+
+> peeperbot@0.0.0 bot:fade
+> npm run fade --workspace=apps/prdt-bot -- --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 30 --hold 30 --lead-move 0.06 --own-move 0.15 --side dump --sweep 0.03,0.04,0.06,0.08,0.10,0.15 --hold-sweep 15,30,60,120 --days 104
+
+
+> @peeperbot/prdt-bot@0.0.0 fade
+> tsx src/cli.ts fade --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 30 --hold 30 --lead-move 0.06 --own-move 0.15 --side dump --sweep 0.03,0.04,0.06,0.08,0.10,0.15 --hold-sweep 15,30,60,120 --days 104
+
+[fade] fetching 9984 × 15m bars each for GBPUSDUSDT, ETHUSDT…
+[feed] primary unavailable; using fallback source "gate"
+
+═══════ Fade · GBPUSDUSDT confirms → ETHUSDT ═══════
+GBPUSDUSDT dumped ≥ 0.06% and ETHUSDT dumped ≥ 0.15% over 30m → bet UP on ETHUSDT for 30m
+period 2026-09-05 → 2026-12-18 (UTC) · 9984 aligned 15m bars · breakeven 52.6% · 1.6 trades/day
+
+The plan
+  all setups                         n=  171  win  45.6%  (95% floor  38.3%)  avg  -0.011%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2026-09-05)     n=   62  win  51.6%  (95% floor  39.4%)  avg  -0.002%  no edge
+  middle third (from 2026-10-09)     n=   40  win  45.0%  (95% floor  30.7%)  avg  -0.039%  no edge
+  newest third (from 2026-11-13)     n=   69  win  40.6%  (95% floor  29.8%)  avg  -0.002%  no edge
+
+Bet direction
+  UP   (after a joint dump)          n=  171  win  45.6%  (95% floor  38.3%)  avg  -0.011%  no edge
+  DOWN (after a joint pump)          —
+
+Session
+  Asia                               n=   22  win  50.0%  (95% floor  30.7%)  avg   0.088%  no edge
+  London                             n=   59  win  40.7%  (95% floor  29.1%)  avg  -0.093%  no edge
+  NY                                 n=   90  win  47.8%  (95% floor  37.8%)  avg   0.019%  no edge
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=   54   31.6% of trades
+  scraped a win                      n=   24   14.0% of trades
+  narrow loss                        n=   24   14.0% of trades
+  was right, then gave it back       n=   34   19.9% of trades
+  loss                               n=   30   17.5% of trades
+  complete blowout                   n=    5    2.9% of trades
+
+Controls
+  ETHUSDT moved, GBPUSDUSDT did NOT confirm n= 1692  win  52.2%  (95% floor  49.9%)  avg  -0.021%  no edge
+  ETHUSDT closes up over any 30m            49.3%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by GBPUSDUSDT move size (breakeven 52.6%)
+  ≥ 0.03%     50.5% (n=410, floor 45.7%)
+  ≥ 0.04%     49.0% (n=306, floor 43.5%)
+  ≥ 0.06%     45.6% (n=171, floor 38.3%)
+  ≥ 0.08%     47.6% (n=105, floor 38.3%)
+  ≥ 0.1%       47.5% (n=61, floor 35.5%)
+  ≥ 0.15%      42.9% (n=14, floor 21.4%)
+
+ETHUSDT by hold time
+  15m         46.6% (n=219, floor 40.1%)
+  30m         45.6% (n=171, floor 38.3%)
+  60m         51.9% (n=158, floor 44.2%)
+  120m        48.5% (n=136, floor 40.3%)
+
+
+################ W=30m · side=dump · older-half (--days 52 --skip-days 52) ################
+
+> peeperbot@0.0.0 bot:fade
+> npm run fade --workspace=apps/prdt-bot -- --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 30 --hold 30 --lead-move 0.06 --own-move 0.15 --side dump --sweep 0.03,0.04,0.06,0.08,0.10,0.15 --hold-sweep 15,30,60,120 --days 52 --skip-days 52
+
+
+> @peeperbot/prdt-bot@0.0.0 fade
+> tsx src/cli.ts fade --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 30 --hold 30 --lead-move 0.06 --own-move 0.15 --side dump --sweep 0.03,0.04,0.06,0.08,0.10,0.15 --hold-sweep 15,30,60,120 --days 52 --skip-days 52
+
+[fade] fetching 4992 × 15m bars each for GBPUSDUSDT, ETHUSDT…
+[feed] primary unavailable; using fallback source "gate"
+
+═══════ Fade · GBPUSDUSDT confirms → ETHUSDT ═══════
+GBPUSDUSDT dumped ≥ 0.06% and ETHUSDT dumped ≥ 0.15% over 30m → bet UP on ETHUSDT for 30m
+period 2026-09-05 → 2026-10-27 (UTC) · 4992 aligned 15m bars · breakeven 52.6% · 1.5 trades/day
+
+The plan
+  all setups                         n=   78  win  47.4%  (95% floor  36.7%)  avg  -0.040%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2026-09-05)     n=   25  win  56.0%  (95% floor  37.1%)  avg   0.070%  unproven
+  middle third (from 2026-09-22)     n=   37  win  48.6%  (95% floor  33.4%)  avg  -0.050%  no edge
+  newest third (from 2026-10-09)     n=   16  win  31.3%  (95% floor  14.2%)  avg  -0.189%  no edge
+
+Bet direction
+  UP   (after a joint dump)          n=   78  win  47.4%  (95% floor  36.7%)  avg  -0.040%  no edge
+  DOWN (after a joint pump)          —
+
+Session
+  Asia                               n=   11  win  54.5%  (95% floor  28.0%)  avg   0.099%  unproven
+  London                             n=   30  win  43.3%  (95% floor  27.4%)  avg  -0.105%  no edge
+  NY                                 n=   37  win  48.6%  (95% floor  33.4%)  avg  -0.029%  no edge
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=   24   30.8% of trades
+  scraped a win                      n=   13   16.7% of trades
+  narrow loss                        n=    7    9.0% of trades
+  was right, then gave it back       n=   18   23.1% of trades
+  loss                               n=   14   17.9% of trades
+  complete blowout                   n=    2    2.6% of trades
+
+Controls
+  ETHUSDT moved, GBPUSDUSDT did NOT confirm n=  756  win  55.0%  (95% floor  51.5%)  avg   0.018%  unproven
+  ETHUSDT closes up over any 30m            50.4%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by GBPUSDUSDT move size (breakeven 52.6%)
+  ≥ 0.03%     54.1% (n=196, floor 47.1%)
+  ≥ 0.04%     55.6% (n=144, floor 47.4%)
+  ≥ 0.06%      47.4% (n=78, floor 36.7%)
+  ≥ 0.08%      45.5% (n=44, floor 31.7%)
+  ≥ 0.1%       44.0% (n=25, floor 26.7%)
+  ≥ 0.15%        20.0% (n=5, floor 3.6%)
+
+ETHUSDT by hold time
+  15m          44.4% (n=99, floor 35.0%)
+  30m          47.4% (n=78, floor 36.7%)
+  60m          52.8% (n=72, floor 41.4%)
+  120m         51.6% (n=64, floor 39.6%)
+
+
+################ W=30m · side=dump · recent-half (--days 52) ################
+
+> peeperbot@0.0.0 bot:fade
+> npm run fade --workspace=apps/prdt-bot -- --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 30 --hold 30 --lead-move 0.06 --own-move 0.15 --side dump --sweep 0.03,0.04,0.06,0.08,0.10,0.15 --hold-sweep 15,30,60,120 --days 52
+
+
+> @peeperbot/prdt-bot@0.0.0 fade
+> tsx src/cli.ts fade --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 30 --hold 30 --lead-move 0.06 --own-move 0.15 --side dump --sweep 0.03,0.04,0.06,0.08,0.10,0.15 --hold-sweep 15,30,60,120 --days 52
+
+[fade] fetching 4992 × 15m bars each for GBPUSDUSDT, ETHUSDT…
+[feed] primary unavailable; using fallback source "gate"
+
+═══════ Fade · GBPUSDUSDT confirms → ETHUSDT ═══════
+GBPUSDUSDT dumped ≥ 0.06% and ETHUSDT dumped ≥ 0.15% over 30m → bet UP on ETHUSDT for 30m
+period 2026-10-27 → 2026-12-18 (UTC) · 4992 aligned 15m bars · breakeven 52.6% · 1.8 trades/day
+
+The plan
+  all setups                         n=   93  win  44.1%  (95% floor  34.4%)  avg   0.014%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2026-10-27)     n=   24  win  54.2%  (95% floor  35.1%)  avg   0.061%  unproven
+  middle third (from 2026-11-13)     n=   29  win  44.8%  (95% floor  28.4%)  avg   0.040%  no edge
+  newest third (from 2026-11-30)     n=   40  win  37.5%  (95% floor  24.2%)  avg  -0.033%  no edge
+
+Bet direction
+  UP   (after a joint dump)          n=   93  win  44.1%  (95% floor  34.4%)  avg   0.014%  no edge
+  DOWN (after a joint pump)          —
+
+Session
+  Asia                               n=   11  win  45.5%  (95% floor  21.3%)  avg   0.078%  no edge
+  London                             n=   29  win  37.9%  (95% floor  22.7%)  avg  -0.080%  no edge
+  NY                                 n=   53  win  47.2%  (95% floor  34.4%)  avg   0.053%  no edge
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=   30   32.3% of trades
+  scraped a win                      n=   11   11.8% of trades
+  narrow loss                        n=   17   18.3% of trades
+  was right, then gave it back       n=   16   17.2% of trades
+  loss                               n=   16   17.2% of trades
+  complete blowout                   n=    3    3.2% of trades
+
+Controls
+  ETHUSDT moved, GBPUSDUSDT did NOT confirm n=  935  win  50.1%  (95% floor  46.9%)  avg  -0.052%  no edge
+  ETHUSDT closes up over any 30m            48.2%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by GBPUSDUSDT move size (breakeven 52.6%)
+  ≥ 0.03%     47.2% (n=214, floor 40.6%)
+  ≥ 0.04%     43.6% (n=163, floor 36.2%)
+  ≥ 0.06%      44.1% (n=93, floor 34.4%)
+  ≥ 0.08%      49.2% (n=61, floor 37.1%)
+  ≥ 0.1%       50.0% (n=36, floor 34.5%)
+  ≥ 0.15%       55.6% (n=9, floor 26.7%)
+
+ETHUSDT by hold time
+  15m         48.3% (n=120, floor 39.6%)
+  30m          44.1% (n=93, floor 34.4%)
+  60m          51.2% (n=86, floor 40.8%)
+  120m         45.8% (n=72, floor 34.8%)
+
+
+################ W=60m · side=dump · full (--days 104) ################
+
+> peeperbot@0.0.0 bot:fade
+> npm run fade --workspace=apps/prdt-bot -- --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 60 --hold 60 --lead-move 0.08 --own-move 0.20 --side dump --sweep 0.04,0.06,0.08,0.10,0.15,0.20 --hold-sweep 15,30,60,120 --days 104
+
+
+> @peeperbot/prdt-bot@0.0.0 fade
+> tsx src/cli.ts fade --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 60 --hold 60 --lead-move 0.08 --own-move 0.20 --side dump --sweep 0.04,0.06,0.08,0.10,0.15,0.20 --hold-sweep 15,30,60,120 --days 104
+
+[fade] fetching 9984 × 15m bars each for GBPUSDUSDT, ETHUSDT…
+[feed] primary unavailable; using fallback source "gate"
+
+═══════ Fade · GBPUSDUSDT confirms → ETHUSDT ═══════
+GBPUSDUSDT dumped ≥ 0.08% and ETHUSDT dumped ≥ 0.20% over 60m → bet UP on ETHUSDT for 60m
+period 2026-09-05 → 2026-12-18 (UTC) · 9984 aligned 15m bars · breakeven 52.6% · 1.4 trades/day
+
+The plan
+  all setups                         n=  146  win  51.4%  (95% floor  43.3%)  avg   0.033%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2026-09-05)     n=   51  win  49.0%  (95% floor  35.9%)  avg   0.026%  no edge
+  middle third (from 2026-10-09)     n=   37  win  62.2%  (95% floor  46.1%)  avg   0.162%  unproven
+  newest third (from 2026-11-13)     n=   58  win  46.6%  (95% floor  34.3%)  avg  -0.044%  no edge
+
+Bet direction
+  UP   (after a joint dump)          n=  146  win  51.4%  (95% floor  43.3%)  avg   0.033%  no edge
+  DOWN (after a joint pump)          —
+
+Session
+  Asia                               n=   22  win  54.5%  (95% floor  34.7%)  avg  -0.039%  unproven
+  London                             n=   47  win  38.3%  (95% floor  25.8%)  avg  -0.103%  no edge
+  NY                                 n=   77  win  58.4%  (95% floor  47.3%)  avg   0.136%  unproven
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=   46   31.5% of trades
+  scraped a win                      n=   29   19.9% of trades
+  narrow loss                        n=   12    8.2% of trades
+  was right, then gave it back       n=   24   16.4% of trades
+  loss                               n=   23   15.8% of trades
+  complete blowout                   n=   12    8.2% of trades
+
+Controls
+  ETHUSDT moved, GBPUSDUSDT did NOT confirm n= 1011  win  51.9%  (95% floor  48.8%)  avg  -0.040%  no edge
+  ETHUSDT closes up over any 60m            49.4%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by GBPUSDUSDT move size (breakeven 52.6%)
+  ≥ 0.04%     51.7% (n=302, floor 46.0%)
+  ≥ 0.06%     50.2% (n=205, floor 43.5%)
+  ≥ 0.08%     51.4% (n=146, floor 43.3%)
+  ≥ 0.1%       51.0% (n=98, floor 41.3%)
+  ≥ 0.15%      46.3% (n=41, floor 32.1%)
+  ≥ 0.2%       57.9% (n=19, floor 36.3%)
+
+ETHUSDT by hold time
+  15m         55.5% (n=274, floor 49.6%)
+  30m         55.4% (n=193, floor 48.4%)
+  60m         51.4% (n=146, floor 43.3%)
+  120m        49.6% (n=129, floor 41.1%)
+
+
+################ W=60m · side=dump · older-half (--days 52 --skip-days 52) ################
+
+> peeperbot@0.0.0 bot:fade
+> npm run fade --workspace=apps/prdt-bot -- --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 60 --hold 60 --lead-move 0.08 --own-move 0.20 --side dump --sweep 0.04,0.06,0.08,0.10,0.15,0.20 --hold-sweep 15,30,60,120 --days 52 --skip-days 52
+
+
+> @peeperbot/prdt-bot@0.0.0 fade
+> tsx src/cli.ts fade --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 60 --hold 60 --lead-move 0.08 --own-move 0.20 --side dump --sweep 0.04,0.06,0.08,0.10,0.15,0.20 --hold-sweep 15,30,60,120 --days 52 --skip-days 52
+
+[fade] fetching 4992 × 15m bars each for GBPUSDUSDT, ETHUSDT…
+[feed] primary unavailable; using fallback source "gate"
+
+═══════ Fade · GBPUSDUSDT confirms → ETHUSDT ═══════
+GBPUSDUSDT dumped ≥ 0.08% and ETHUSDT dumped ≥ 0.20% over 60m → bet UP on ETHUSDT for 60m
+period 2026-09-05 → 2026-10-27 (UTC) · 4992 aligned 15m bars · breakeven 52.6% · 1.2 trades/day
+
+The plan
+  all setups                         n=   63  win  50.8%  (95% floor  38.8%)  avg   0.040%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2026-09-05)     n=   20  win  65.0%  (95% floor  43.3%)  avg   0.282%  unproven
+  middle third (from 2026-09-22)     n=   29  win  41.4%  (95% floor  25.5%)  avg  -0.131%  no edge
+  newest third (from 2026-10-09)     n=   14  win  50.0%  (95% floor  26.8%)  avg   0.049%  no edge
+
+Bet direction
+  UP   (after a joint dump)          n=   63  win  50.8%  (95% floor  38.8%)  avg   0.040%  no edge
+  DOWN (after a joint pump)          —
+
+Session
+  Asia                               n=    9  win  44.4%  (95% floor  18.9%)  avg  -0.170%  no edge
+  London                             n=   21  win  33.3%  (95% floor  17.2%)  avg  -0.050%  no edge
+  NY                                 n=   33  win  63.6%  (95% floor  46.6%)  avg   0.155%  unproven
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=   22   34.9% of trades
+  scraped a win                      n=   10   15.9% of trades
+  narrow loss                        n=    4    6.3% of trades
+  was right, then gave it back       n=   11   17.5% of trades
+  loss                               n=   12   19.0% of trades
+  complete blowout                   n=    4    6.3% of trades
+
+Controls
+  ETHUSDT moved, GBPUSDUSDT did NOT confirm n=  452  win  53.3%  (95% floor  48.7%)  avg   0.003%  unproven
+  ETHUSDT closes up over any 60m            50.4%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by GBPUSDUSDT move size (breakeven 52.6%)
+  ≥ 0.04%     52.5% (n=139, floor 44.3%)
+  ≥ 0.06%      48.3% (n=89, floor 38.2%)
+  ≥ 0.08%      50.8% (n=63, floor 38.8%)
+  ≥ 0.1%       48.7% (n=39, floor 33.9%)
+  ≥ 0.15%      53.3% (n=15, floor 30.1%)
+  ≥ 0.2%        55.6% (n=9, floor 26.7%)
+
+ETHUSDT by hold time
+  15m         60.7% (n=112, floor 51.5%)
+  30m          60.2% (n=83, floor 49.5%)
+  60m          50.8% (n=63, floor 38.8%)
+  120m         56.1% (n=57, floor 43.3%)
+
+
+################ W=60m · side=dump · recent-half (--days 52) ################
+
+> peeperbot@0.0.0 bot:fade
+> npm run fade --workspace=apps/prdt-bot -- --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 60 --hold 60 --lead-move 0.08 --own-move 0.20 --side dump --sweep 0.04,0.06,0.08,0.10,0.15,0.20 --hold-sweep 15,30,60,120 --days 52
+
+
+> @peeperbot/prdt-bot@0.0.0 fade
+> tsx src/cli.ts fade --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 60 --hold 60 --lead-move 0.08 --own-move 0.20 --side dump --sweep 0.04,0.06,0.08,0.10,0.15,0.20 --hold-sweep 15,30,60,120 --days 52
+
+[fade] fetching 4992 × 15m bars each for GBPUSDUSDT, ETHUSDT…
+[feed] primary unavailable; using fallback source "gate"
+
+═══════ Fade · GBPUSDUSDT confirms → ETHUSDT ═══════
+GBPUSDUSDT dumped ≥ 0.08% and ETHUSDT dumped ≥ 0.20% over 60m → bet UP on ETHUSDT for 60m
+period 2026-10-27 → 2026-12-18 (UTC) · 4992 aligned 15m bars · breakeven 52.6% · 1.6 trades/day
+
+The plan
+  all setups                         n=   81  win  53.1%  (95% floor  42.3%)  avg   0.034%  unproven
+
+Does it hold in every third of the period?
+  oldest third (from 2026-10-27)     n=   23  win  69.6%  (95% floor  49.1%)  avg   0.230%  unproven
+  middle third (from 2026-11-13)     n=   25  win  64.0%  (95% floor  44.5%)  avg   0.299%  unproven
+  newest third (from 2026-11-30)     n=   33  win  33.3%  (95% floor  19.8%)  avg  -0.303%  no edge
+
+Bet direction
+  UP   (after a joint dump)          n=   81  win  53.1%  (95% floor  42.3%)  avg   0.034%  unproven
+  DOWN (after a joint pump)          —
+
+Session
+  Asia                               n=   13  win  61.5%  (95% floor  35.5%)  avg   0.051%  unproven
+  London                             n=   26  win  42.3%  (95% floor  25.5%)  avg  -0.146%  no edge
+  NY                                 n=   42  win  57.1%  (95% floor  42.2%)  avg   0.141%  unproven
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=   24   29.6% of trades
+  scraped a win                      n=   19   23.5% of trades
+  narrow loss                        n=    8    9.9% of trades
+  was right, then gave it back       n=   12   14.8% of trades
+  loss                               n=   10   12.3% of trades
+  complete blowout                   n=    8    9.9% of trades
+
+Controls
+  ETHUSDT moved, GBPUSDUSDT did NOT confirm n=  559  win  51.0%  (95% floor  46.8%)  avg  -0.073%  no edge
+  ETHUSDT closes up over any 60m            48.4%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by GBPUSDUSDT move size (breakeven 52.6%)
+  ≥ 0.04%     51.2% (n=162, floor 43.6%)
+  ≥ 0.06%     51.7% (n=116, floor 42.7%)
+  ≥ 0.08%      53.1% (n=81, floor 42.3%)
+  ≥ 0.1%       53.4% (n=58, floor 40.8%)
+  ≥ 0.15%      42.3% (n=26, floor 25.5%)
+  ≥ 0.2%       60.0% (n=10, floor 31.3%)
+
+ETHUSDT by hold time
+  15m         51.2% (n=160, floor 43.6%)
+  30m         50.9% (n=108, floor 41.6%)
+  60m          53.1% (n=81, floor 42.3%)
+  120m         45.1% (n=71, floor 34.0%)
+
+
+################ W=120m · side=dump · full (--days 104) ################
+
+> peeperbot@0.0.0 bot:fade
+> npm run fade --workspace=apps/prdt-bot -- --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 120 --hold 120 --lead-move 0.12 --own-move 0.30 --side dump --sweep 0.06,0.08,0.12,0.15,0.20,0.30 --hold-sweep 15,30,60,120 --days 104
+
+
+> @peeperbot/prdt-bot@0.0.0 fade
+> tsx src/cli.ts fade --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 120 --hold 120 --lead-move 0.12 --own-move 0.30 --side dump --sweep 0.06,0.08,0.12,0.15,0.20,0.30 --hold-sweep 15,30,60,120 --days 104
+
+[fade] fetching 9984 × 15m bars each for GBPUSDUSDT, ETHUSDT…
+[feed] primary unavailable; using fallback source "gate"
+
+═══════ Fade · GBPUSDUSDT confirms → ETHUSDT ═══════
+GBPUSDUSDT dumped ≥ 0.12% and ETHUSDT dumped ≥ 0.30% over 120m → bet UP on ETHUSDT for 120m
+period 2026-09-05 → 2026-12-18 (UTC) · 9984 aligned 15m bars · breakeven 52.6% · 0.9 trades/day
+
+The plan
+  all setups                         n=   90  win  41.1%  (95% floor  31.5%)  avg  -0.264%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2026-09-05)     n=   30  win  50.0%  (95% floor  33.2%)  avg  -0.036%  no edge
+  middle third (from 2026-10-09)     n=   25  win  44.0%  (95% floor  26.7%)  avg  -0.234%  no edge
+  newest third (from 2026-11-13)     n=   35  win  31.4%  (95% floor  18.6%)  avg  -0.480%  no edge
+
+Bet direction
+  UP   (after a joint dump)          n=   90  win  41.1%  (95% floor  31.5%)  avg  -0.264%  no edge
+  DOWN (after a joint pump)          —
+
+Session
+  Asia                               n=    8  win  12.5%  (95% floor   2.2%)  avg  -0.580%  no edge
+  London                             n=   30  win  43.3%  (95% floor  27.4%)  avg  -0.347%  no edge
+  NY                                 n=   52  win  44.2%  (95% floor  31.6%)  avg  -0.167%  no edge
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=   22   24.4% of trades
+  scraped a win                      n=   15   16.7% of trades
+  narrow loss                        n=   11   12.2% of trades
+  was right, then gave it back       n=   19   21.1% of trades
+  loss                               n=   18   20.0% of trades
+  complete blowout                   n=    5    5.6% of trades
+
+Controls
+  ETHUSDT moved, GBPUSDUSDT did NOT confirm n=  547  win  53.6%  (95% floor  49.4%)  avg  -0.068%  unproven
+  ETHUSDT closes up over any 120m           50.3%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by GBPUSDUSDT move size (breakeven 52.6%)
+  ≥ 0.06%     49.5% (n=184, floor 42.3%)
+  ≥ 0.08%     45.2% (n=146, floor 37.4%)
+  ≥ 0.12%      41.1% (n=90, floor 31.5%)
+  ≥ 0.15%      43.9% (n=57, floor 31.8%)
+  ≥ 0.2%       48.1% (n=27, floor 30.7%)
+  ≥ 0.3%       30.8% (n=13, floor 12.7%)
+
+ETHUSDT by hold time
+  15m         46.5% (n=273, floor 40.7%)
+  30m         44.9% (n=176, floor 37.7%)
+  60m         46.7% (n=120, floor 38.0%)
+  120m         41.1% (n=90, floor 31.5%)
+
+
+################ W=120m · side=dump · older-half (--days 52 --skip-days 52) ################
+
+> peeperbot@0.0.0 bot:fade
+> npm run fade --workspace=apps/prdt-bot -- --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 120 --hold 120 --lead-move 0.12 --own-move 0.30 --side dump --sweep 0.06,0.08,0.12,0.15,0.20,0.30 --hold-sweep 15,30,60,120 --days 52 --skip-days 52
+
+
+> @peeperbot/prdt-bot@0.0.0 fade
+> tsx src/cli.ts fade --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 120 --hold 120 --lead-move 0.12 --own-move 0.30 --side dump --sweep 0.06,0.08,0.12,0.15,0.20,0.30 --hold-sweep 15,30,60,120 --days 52 --skip-days 52
+
+[fade] fetching 4992 × 15m bars each for GBPUSDUSDT, ETHUSDT…
+[feed] primary unavailable; using fallback source "gate"
+
+═══════ Fade · GBPUSDUSDT confirms → ETHUSDT ═══════
+GBPUSDUSDT dumped ≥ 0.12% and ETHUSDT dumped ≥ 0.30% over 120m → bet UP on ETHUSDT for 120m
+period 2026-09-05 → 2026-10-27 (UTC) · 4992 aligned 15m bars · breakeven 52.6% · 0.8 trades/day
+
+The plan
+  all setups                         n=   39  win  51.3%  (95% floor  36.2%)  avg  -0.101%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2026-09-05)     n=   12  win  75.0%  (95% floor  46.8%)  avg   0.361%  unproven
+  middle third (from 2026-09-22)     n=   18  win  33.3%  (95% floor  16.3%)  avg  -0.301%  no edge
+  newest third (from 2026-10-09)     n=    9  win  55.6%  (95% floor  26.7%)  avg  -0.316%  unproven
+
+Bet direction
+  UP   (after a joint dump)          n=   39  win  51.3%  (95% floor  36.2%)  avg  -0.101%  no edge
+  DOWN (after a joint pump)          —
+
+Session
+  Asia                               n=    2  win   0.0%  (95% floor   0.0%)  avg  -0.208%  no edge
+  London                             n=   15  win  60.0%  (95% floor  35.7%)  avg  -0.083%  unproven
+  NY                                 n=   22  win  50.0%  (95% floor  30.7%)  avg  -0.103%  no edge
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=   12   30.8% of trades
+  scraped a win                      n=    8   20.5% of trades
+  narrow loss                        n=    3    7.7% of trades
+  was right, then gave it back       n=    6   15.4% of trades
+  loss                               n=   10   25.6% of trades
+  complete blowout                   n=    0    0.0% of trades
+
+Controls
+  ETHUSDT moved, GBPUSDUSDT did NOT confirm n=  247  win  53.8%  (95% floor  47.6%)  avg  -0.019%  unproven
+  ETHUSDT closes up over any 120m           51.4%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by GBPUSDUSDT move size (breakeven 52.6%)
+  ≥ 0.06%      57.6% (n=85, floor 47.0%)
+  ≥ 0.08%      53.1% (n=64, floor 41.1%)
+  ≥ 0.12%      51.3% (n=39, floor 36.2%)
+  ≥ 0.15%      48.1% (n=27, floor 30.7%)
+  ≥ 0.2%       60.0% (n=10, floor 31.3%)
+  ≥ 0.3%        50.0% (n=4, floor 15.0%)
+
+ETHUSDT by hold time
+  15m         46.4% (n=112, floor 37.5%)
+  30m          45.9% (n=74, floor 35.1%)
+  60m          47.1% (n=51, floor 34.1%)
+  120m         51.3% (n=39, floor 36.2%)
+
+
+################ W=120m · side=dump · recent-half (--days 52) ################
+
+> peeperbot@0.0.0 bot:fade
+> npm run fade --workspace=apps/prdt-bot -- --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 120 --hold 120 --lead-move 0.12 --own-move 0.30 --side dump --sweep 0.06,0.08,0.12,0.15,0.20,0.30 --hold-sweep 15,30,60,120 --days 52
+
+
+> @peeperbot/prdt-bot@0.0.0 fade
+> tsx src/cli.ts fade --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 120 --hold 120 --lead-move 0.12 --own-move 0.30 --side dump --sweep 0.06,0.08,0.12,0.15,0.20,0.30 --hold-sweep 15,30,60,120 --days 52
+
+[fade] fetching 4992 × 15m bars each for GBPUSDUSDT, ETHUSDT…
+[feed] primary unavailable; using fallback source "gate"
+
+═══════ Fade · GBPUSDUSDT confirms → ETHUSDT ═══════
+GBPUSDUSDT dumped ≥ 0.12% and ETHUSDT dumped ≥ 0.30% over 120m → bet UP on ETHUSDT for 120m
+period 2026-10-27 → 2026-12-18 (UTC) · 4992 aligned 15m bars · breakeven 52.6% · 1.0 trades/day
+
+The plan
+  all setups                         n=   50  win  32.0%  (95% floor  20.8%)  avg  -0.401%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2026-10-27)     n=   15  win  33.3%  (95% floor  15.2%)  avg  -0.217%  no edge
+  middle third (from 2026-11-13)     n=   14  win  50.0%  (95% floor  26.8%)  avg  -0.288%  no edge
+  newest third (from 2026-11-30)     n=   21  win  19.0%  (95% floor   7.7%)  avg  -0.608%  no edge
+
+Bet direction
+  UP   (after a joint dump)          n=   50  win  32.0%  (95% floor  20.8%)  avg  -0.401%  no edge
+  DOWN (after a joint pump)          —
+
+Session
+  Asia                               n=    6  win  16.7%  (95% floor   3.0%)  avg  -0.704%  no edge
+  London                             n=   15  win  26.7%  (95% floor  10.9%)  avg  -0.611%  no edge
+  NY                                 n=   29  win  37.9%  (95% floor  22.7%)  avg  -0.230%  no edge
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=   10   20.0% of trades
+  scraped a win                      n=    6   12.0% of trades
+  narrow loss                        n=    8   16.0% of trades
+  was right, then gave it back       n=   12   24.0% of trades
+  loss                               n=    9   18.0% of trades
+  complete blowout                   n=    5   10.0% of trades
+
+Controls
+  ETHUSDT moved, GBPUSDUSDT did NOT confirm n=  299  win  53.5%  (95% floor  47.8%)  avg  -0.109%  unproven
+  ETHUSDT closes up over any 120m           49.3%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by GBPUSDUSDT move size (breakeven 52.6%)
+  ≥ 0.06%      42.4% (n=99, floor 33.2%)
+  ≥ 0.08%      37.8% (n=82, floor 28.1%)
+  ≥ 0.12%      32.0% (n=50, floor 20.8%)
+  ≥ 0.15%      40.0% (n=30, floor 24.6%)
+  ≥ 0.2%       41.2% (n=17, floor 21.6%)
+  ≥ 0.3%         22.2% (n=9, floor 6.3%)
+
+ETHUSDT by hold time
+  15m         46.3% (n=160, floor 38.7%)
+  30m         42.6% (n=101, floor 33.4%)
+  60m          47.1% (n=68, floor 35.7%)
+  120m         32.0% (n=50, floor 20.8%)
+
+
+################ W=15m · side=pump · full (--days 104) ################
+
+> peeperbot@0.0.0 bot:fade
+> npm run fade --workspace=apps/prdt-bot -- --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 15 --hold 15 --lead-move 0.04 --own-move 0.10 --side pump --sweep 0.02,0.03,0.04,0.06,0.08,0.10 --hold-sweep 15,30,60,120 --days 104
+
+
+> @peeperbot/prdt-bot@0.0.0 fade
+> tsx src/cli.ts fade --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 15 --hold 15 --lead-move 0.04 --own-move 0.10 --side pump --sweep 0.02,0.03,0.04,0.06,0.08,0.10 --hold-sweep 15,30,60,120 --days 104
+
+[fade] fetching 9984 × 15m bars each for GBPUSDUSDT, ETHUSDT…
+[feed] primary unavailable; using fallback source "gate"
+
+═══════ Fade · GBPUSDUSDT confirms → ETHUSDT ═══════
+GBPUSDUSDT pumped ≥ 0.04% and ETHUSDT pumped ≥ 0.10% over 15m → bet DOWN on ETHUSDT for 15m
+period 2026-09-05 → 2026-12-18 (UTC) · 9984 aligned 15m bars · breakeven 52.6% · 2.0 trades/day
+
+The plan
+  all setups                         n=  205  win  53.2%  (95% floor  46.3%)  avg   0.023%  unproven
+
+Does it hold in every third of the period?
+  oldest third (from 2026-09-05)     n=   71  win  52.1%  (95% floor  40.7%)  avg   0.048%  no edge
+  middle third (from 2026-10-09)     n=   49  win  49.0%  (95% floor  35.6%)  avg  -0.044%  no edge
+  newest third (from 2026-11-13)     n=   85  win  56.5%  (95% floor  45.9%)  avg   0.042%  unproven
+
+Bet direction
+  UP   (after a joint dump)          —
+  DOWN (after a joint pump)          n=  205  win  53.2%  (95% floor  46.3%)  avg   0.023%  unproven
+
+Session
+  Asia                               n=   42  win  47.6%  (95% floor  33.4%)  avg  -0.037%  no edge
+  London                             n=   69  win  47.8%  (95% floor  36.5%)  avg  -0.027%  no edge
+  NY                                 n=   94  win  59.6%  (95% floor  49.5%)  avg   0.087%  unproven
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=   59   28.8% of trades
+  scraped a win                      n=   50   24.4% of trades
+  narrow loss                        n=   31   15.1% of trades
+  was right, then gave it back       n=   31   15.1% of trades
+  loss                               n=   26   12.7% of trades
+  complete blowout                   n=    8    3.9% of trades
+
+Controls
+  ETHUSDT moved, GBPUSDUSDT did NOT confirm n= 2588  win  53.3%  (95% floor  51.4%)  avg  -0.002%  unproven
+  ETHUSDT closes up over any 15m            49.3%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by GBPUSDUSDT move size (breakeven 52.6%)
+  ≥ 0.02%     51.1% (n=513, floor 46.8%)
+  ≥ 0.03%     54.2% (n=325, floor 48.7%)
+  ≥ 0.04%     53.2% (n=205, floor 46.3%)
+  ≥ 0.06%      47.4% (n=95, floor 37.6%)
+  ≥ 0.08%      47.7% (n=44, floor 33.8%)
+  ≥ 0.1%       52.2% (n=23, floor 33.0%)
+
+ETHUSDT by hold time
+  15m         53.2% (n=205, floor 46.3%)
+  30m         48.2% (n=199, floor 41.4%)
+  60m         53.7% (n=188, floor 46.6%)
+  120m        50.3% (n=163, floor 42.7%)
+
+
+################ W=15m · side=pump · older-half (--days 52 --skip-days 52) ################
+
+> peeperbot@0.0.0 bot:fade
+> npm run fade --workspace=apps/prdt-bot -- --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 15 --hold 15 --lead-move 0.04 --own-move 0.10 --side pump --sweep 0.02,0.03,0.04,0.06,0.08,0.10 --hold-sweep 15,30,60,120 --days 52 --skip-days 52
+
+
+> @peeperbot/prdt-bot@0.0.0 fade
+> tsx src/cli.ts fade --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 15 --hold 15 --lead-move 0.04 --own-move 0.10 --side pump --sweep 0.02,0.03,0.04,0.06,0.08,0.10 --hold-sweep 15,30,60,120 --days 52 --skip-days 52
+
+[fade] fetching 4992 × 15m bars each for GBPUSDUSDT, ETHUSDT…
+[feed] primary unavailable; using fallback source "gate"
+
+═══════ Fade · GBPUSDUSDT confirms → ETHUSDT ═══════
+GBPUSDUSDT pumped ≥ 0.04% and ETHUSDT pumped ≥ 0.10% over 15m → bet DOWN on ETHUSDT for 15m
+period 2026-09-05 → 2026-10-27 (UTC) · 4992 aligned 15m bars · breakeven 52.6% · 1.8 trades/day
+
+The plan
+  all setups                         n=   95  win  49.5%  (95% floor  39.6%)  avg   0.008%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2026-09-05)     n=   30  win  56.7%  (95% floor  39.2%)  avg   0.026%  unproven
+  middle third (from 2026-09-22)     n=   42  win  47.6%  (95% floor  33.4%)  avg   0.056%  no edge
+  newest third (from 2026-10-09)     n=   23  win  43.5%  (95% floor  25.6%)  avg  -0.105%  no edge
+
+Bet direction
+  UP   (after a joint dump)          —
+  DOWN (after a joint pump)          n=   95  win  49.5%  (95% floor  39.6%)  avg   0.008%  no edge
+
+Session
+  Asia                               n=   20  win  40.0%  (95% floor  21.9%)  avg  -0.030%  no edge
+  London                             n=   34  win  44.1%  (95% floor  28.9%)  avg  -0.023%  no edge
+  NY                                 n=   41  win  58.5%  (95% floor  43.4%)  avg   0.051%  unproven
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=   31   32.6% of trades
+  scraped a win                      n=   16   16.8% of trades
+  narrow loss                        n=   15   15.8% of trades
+  was right, then gave it back       n=   16   16.8% of trades
+  loss                               n=   11   11.6% of trades
+  complete blowout                   n=    6    6.3% of trades
+
+Controls
+  ETHUSDT moved, GBPUSDUSDT did NOT confirm n= 1172  win  52.7%  (95% floor  49.9%)  avg  -0.003%  unproven
+  ETHUSDT closes up over any 15m            50.1%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by GBPUSDUSDT move size (breakeven 52.6%)
+  ≥ 0.02%     48.0% (n=246, floor 41.8%)
+  ≥ 0.03%     50.7% (n=152, floor 42.8%)
+  ≥ 0.04%      49.5% (n=95, floor 39.6%)
+  ≥ 0.06%      40.4% (n=47, floor 27.6%)
+  ≥ 0.08%      47.4% (n=19, floor 27.3%)
+  ≥ 0.1%       60.0% (n=10, floor 31.3%)
+
+ETHUSDT by hold time
+  15m          49.5% (n=95, floor 39.6%)
+  30m          50.0% (n=92, floor 40.0%)
+  60m          59.8% (n=87, floor 49.3%)
+  120m         54.7% (n=75, floor 43.4%)
+
+
+################ W=15m · side=pump · recent-half (--days 52) ################
+
+> peeperbot@0.0.0 bot:fade
+> npm run fade --workspace=apps/prdt-bot -- --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 15 --hold 15 --lead-move 0.04 --own-move 0.10 --side pump --sweep 0.02,0.03,0.04,0.06,0.08,0.10 --hold-sweep 15,30,60,120 --days 52
+
+
+> @peeperbot/prdt-bot@0.0.0 fade
+> tsx src/cli.ts fade --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 15 --hold 15 --lead-move 0.04 --own-move 0.10 --side pump --sweep 0.02,0.03,0.04,0.06,0.08,0.10 --hold-sweep 15,30,60,120 --days 52
+
+[fade] fetching 4992 × 15m bars each for GBPUSDUSDT, ETHUSDT…
+[feed] primary unavailable; using fallback source "gate"
+
+═══════ Fade · GBPUSDUSDT confirms → ETHUSDT ═══════
+GBPUSDUSDT pumped ≥ 0.04% and ETHUSDT pumped ≥ 0.10% over 15m → bet DOWN on ETHUSDT for 15m
+period 2026-10-27 → 2026-12-18 (UTC) · 4992 aligned 15m bars · breakeven 52.6% · 2.1 trades/day
+
+The plan
+  all setups                         n=  111  win  55.9%  (95% floor  46.6%)  avg   0.035%  unproven
+
+Does it hold in every third of the period?
+  oldest third (from 2026-10-27)     n=   26  win  53.8%  (95% floor  35.5%)  avg   0.011%  unproven
+  middle third (from 2026-11-13)     n=   34  win  55.9%  (95% floor  39.5%)  avg   0.068%  unproven
+  newest third (from 2026-11-30)     n=   51  win  56.9%  (95% floor  43.3%)  avg   0.024%  unproven
+
+Bet direction
+  UP   (after a joint dump)          —
+  DOWN (after a joint pump)          n=  111  win  55.9%  (95% floor  46.6%)  avg   0.035%  unproven
+
+Session
+  Asia                               n=   22  win  54.5%  (95% floor  34.7%)  avg  -0.043%  unproven
+  London                             n=   35  win  51.4%  (95% floor  35.6%)  avg  -0.031%  no edge
+  NY                                 n=   54  win  59.3%  (95% floor  46.0%)  avg   0.109%  unproven
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=   28   25.2% of trades
+  scraped a win                      n=   34   30.6% of trades
+  narrow loss                        n=   16   14.4% of trades
+  was right, then gave it back       n=   15   13.5% of trades
+  loss                               n=   16   14.4% of trades
+  complete blowout                   n=    2    1.8% of trades
+
+Controls
+  ETHUSDT moved, GBPUSDUSDT did NOT confirm n= 1415  win  53.9%  (95% floor  51.2%)  avg  -0.002%  unproven
+  ETHUSDT closes up over any 15m            48.5%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by GBPUSDUSDT move size (breakeven 52.6%)
+  ≥ 0.02%     53.9% (n=269, floor 47.9%)
+  ≥ 0.03%     56.9% (n=174, floor 49.5%)
+  ≥ 0.04%     55.9% (n=111, floor 46.6%)
+  ≥ 0.06%      54.2% (n=48, floor 40.3%)
+  ≥ 0.08%      48.0% (n=25, floor 30.0%)
+  ≥ 0.1%       46.2% (n=13, floor 23.2%)
+
+ETHUSDT by hold time
+  15m         55.9% (n=111, floor 46.6%)
+  30m         45.8% (n=107, floor 36.7%)
+  60m         48.5% (n=101, floor 39.0%)
+  120m         47.7% (n=88, floor 37.6%)
+
+
+################ W=30m · side=pump · full (--days 104) ################
+
+> peeperbot@0.0.0 bot:fade
+> npm run fade --workspace=apps/prdt-bot -- --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 30 --hold 30 --lead-move 0.06 --own-move 0.15 --side pump --sweep 0.03,0.04,0.06,0.08,0.10,0.15 --hold-sweep 15,30,60,120 --days 104
+
+
+> @peeperbot/prdt-bot@0.0.0 fade
+> tsx src/cli.ts fade --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 30 --hold 30 --lead-move 0.06 --own-move 0.15 --side pump --sweep 0.03,0.04,0.06,0.08,0.10,0.15 --hold-sweep 15,30,60,120 --days 104
+
+[fade] fetching 9984 × 15m bars each for GBPUSDUSDT, ETHUSDT…
+[feed] primary unavailable; using fallback source "gate"
+
+═══════ Fade · GBPUSDUSDT confirms → ETHUSDT ═══════
+GBPUSDUSDT pumped ≥ 0.06% and ETHUSDT pumped ≥ 0.15% over 30m → bet DOWN on ETHUSDT for 30m
+period 2026-09-05 → 2026-12-18 (UTC) · 9984 aligned 15m bars · breakeven 52.6% · 1.3 trades/day
+
+The plan
+  all setups                         n=  139  win  46.0%  (95% floor  38.0%)  avg  -0.063%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2026-09-05)     n=   53  win  49.1%  (95% floor  36.1%)  avg  -0.012%  no edge
+  middle third (from 2026-10-09)     n=   38  win  42.1%  (95% floor  27.9%)  avg  -0.156%  no edge
+  newest third (from 2026-11-13)     n=   48  win  45.8%  (95% floor  32.6%)  avg  -0.044%  no edge
+
+Bet direction
+  UP   (after a joint dump)          —
+  DOWN (after a joint pump)          n=  139  win  46.0%  (95% floor  38.0%)  avg  -0.063%  no edge
+
+Session
+  Asia                               n=   29  win  41.4%  (95% floor  25.5%)  avg  -0.028%  no edge
+  London                             n=   51  win  37.3%  (95% floor  25.3%)  avg  -0.094%  no edge
+  NY                                 n=   59  win  55.9%  (95% floor  43.3%)  avg  -0.052%  unproven
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=   33   23.7% of trades
+  scraped a win                      n=   31   22.3% of trades
+  narrow loss                        n=   26   18.7% of trades
+  was right, then gave it back       n=   22   15.8% of trades
+  loss                               n=   21   15.1% of trades
+  complete blowout                   n=    6    4.3% of trades
+
+Controls
+  ETHUSDT moved, GBPUSDUSDT did NOT confirm n= 1676  win  53.4%  (95% floor  51.0%)  avg   0.017%  unproven
+  ETHUSDT closes up over any 30m            49.3%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by GBPUSDUSDT move size (breakeven 52.6%)
+  ≥ 0.03%     53.1% (n=377, floor 48.0%)
+  ≥ 0.04%     49.8% (n=265, floor 43.8%)
+  ≥ 0.06%     46.0% (n=139, floor 38.0%)
+  ≥ 0.08%      38.2% (n=76, floor 28.1%)
+  ≥ 0.1%       35.9% (n=39, floor 22.7%)
+  ≥ 0.15%       18.2% (n=11, floor 5.1%)
+
+ETHUSDT by hold time
+  15m         49.4% (n=174, floor 42.1%)
+  30m         46.0% (n=139, floor 38.0%)
+  60m         42.0% (n=131, floor 33.9%)
+  120m        44.9% (n=118, floor 36.2%)
+
+
+################ W=30m · side=pump · older-half (--days 52 --skip-days 52) ################
+
+> peeperbot@0.0.0 bot:fade
+> npm run fade --workspace=apps/prdt-bot -- --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 30 --hold 30 --lead-move 0.06 --own-move 0.15 --side pump --sweep 0.03,0.04,0.06,0.08,0.10,0.15 --hold-sweep 15,30,60,120 --days 52 --skip-days 52
+
+
+> @peeperbot/prdt-bot@0.0.0 fade
+> tsx src/cli.ts fade --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 30 --hold 30 --lead-move 0.06 --own-move 0.15 --side pump --sweep 0.03,0.04,0.06,0.08,0.10,0.15 --hold-sweep 15,30,60,120 --days 52 --skip-days 52
+
+[fade] fetching 4992 × 15m bars each for GBPUSDUSDT, ETHUSDT…
+[feed] primary unavailable; using fallback source "gate"
+
+═══════ Fade · GBPUSDUSDT confirms → ETHUSDT ═══════
+GBPUSDUSDT pumped ≥ 0.06% and ETHUSDT pumped ≥ 0.15% over 30m → bet DOWN on ETHUSDT for 30m
+period 2026-09-05 → 2026-10-27 (UTC) · 4992 aligned 15m bars · breakeven 52.6% · 1.3 trades/day
+
+The plan
+  all setups                         n=   68  win  47.1%  (95% floor  35.7%)  avg  -0.055%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2026-09-05)     n=   26  win  42.3%  (95% floor  25.5%)  avg  -0.086%  no edge
+  middle third (from 2026-09-22)     n=   27  win  55.6%  (95% floor  37.3%)  avg   0.058%  unproven
+  newest third (from 2026-10-09)     n=   15  win  40.0%  (95% floor  19.8%)  avg  -0.205%  no edge
+
+Bet direction
+  UP   (after a joint dump)          —
+  DOWN (after a joint pump)          n=   68  win  47.1%  (95% floor  35.7%)  avg  -0.055%  no edge
+
+Session
+  Asia                               n=   19  win  42.1%  (95% floor  23.1%)  avg  -0.037%  no edge
+  London                             n=   25  win  36.0%  (95% floor  20.2%)  avg  -0.061%  no edge
+  NY                                 n=   24  win  62.5%  (95% floor  42.7%)  avg  -0.062%  unproven
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=   18   26.5% of trades
+  scraped a win                      n=   14   20.6% of trades
+  narrow loss                        n=   12   17.6% of trades
+  was right, then gave it back       n=    9   13.2% of trades
+  loss                               n=   12   17.6% of trades
+  complete blowout                   n=    3    4.4% of trades
+
+Controls
+  ETHUSDT moved, GBPUSDUSDT did NOT confirm n=  786  win  52.0%  (95% floor  48.5%)  avg   0.020%  no edge
+  ETHUSDT closes up over any 30m            50.4%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by GBPUSDUSDT move size (breakeven 52.6%)
+  ≥ 0.03%     51.7% (n=180, floor 44.4%)
+  ≥ 0.04%     53.2% (n=126, floor 44.5%)
+  ≥ 0.06%      47.1% (n=68, floor 35.7%)
+  ≥ 0.08%      41.0% (n=39, floor 27.1%)
+  ≥ 0.1%       42.1% (n=19, floor 23.1%)
+  ≥ 0.15%        20.0% (n=5, floor 3.6%)
+
+ETHUSDT by hold time
+  15m          47.0% (n=83, floor 36.6%)
+  30m          47.1% (n=68, floor 35.7%)
+  60m          48.4% (n=62, floor 36.4%)
+  120m         45.5% (n=55, floor 33.0%)
+
+
+################ W=30m · side=pump · recent-half (--days 52) ################
+
+> peeperbot@0.0.0 bot:fade
+> npm run fade --workspace=apps/prdt-bot -- --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 30 --hold 30 --lead-move 0.06 --own-move 0.15 --side pump --sweep 0.03,0.04,0.06,0.08,0.10,0.15 --hold-sweep 15,30,60,120 --days 52
+
+
+> @peeperbot/prdt-bot@0.0.0 fade
+> tsx src/cli.ts fade --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 30 --hold 30 --lead-move 0.06 --own-move 0.15 --side pump --sweep 0.03,0.04,0.06,0.08,0.10,0.15 --hold-sweep 15,30,60,120 --days 52
+
+[fade] fetching 4992 × 15m bars each for GBPUSDUSDT, ETHUSDT…
+[feed] primary unavailable; using fallback source "gate"
+
+═══════ Fade · GBPUSDUSDT confirms → ETHUSDT ═══════
+GBPUSDUSDT pumped ≥ 0.06% and ETHUSDT pumped ≥ 0.15% over 30m → bet DOWN on ETHUSDT for 30m
+period 2026-10-27 → 2026-12-18 (UTC) · 4992 aligned 15m bars · breakeven 52.6% · 1.4 trades/day
+
+The plan
+  all setups                         n=   71  win  45.1%  (95% floor  34.0%)  avg  -0.070%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2026-10-27)     n=   23  win  43.5%  (95% floor  25.6%)  avg  -0.124%  no edge
+  middle third (from 2026-11-13)     n=   19  win  52.6%  (95% floor  31.7%)  avg   0.015%  no edge
+  newest third (from 2026-11-30)     n=   29  win  41.4%  (95% floor  25.5%)  avg  -0.083%  no edge
+
+Bet direction
+  UP   (after a joint dump)          —
+  DOWN (after a joint pump)          n=   71  win  45.1%  (95% floor  34.0%)  avg  -0.070%  no edge
+
+Session
+  Asia                               n=   10  win  40.0%  (95% floor  16.8%)  avg  -0.011%  no edge
+  London                             n=   26  win  38.5%  (95% floor  22.4%)  avg  -0.126%  no edge
+  NY                                 n=   35  win  51.4%  (95% floor  35.6%)  avg  -0.045%  no edge
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=   15   21.1% of trades
+  scraped a win                      n=   17   23.9% of trades
+  narrow loss                        n=   14   19.7% of trades
+  was right, then gave it back       n=   13   18.3% of trades
+  loss                               n=    9   12.7% of trades
+  complete blowout                   n=    3    4.2% of trades
+
+Controls
+  ETHUSDT moved, GBPUSDUSDT did NOT confirm n=  891  win  54.7%  (95% floor  51.4%)  avg   0.014%  unproven
+  ETHUSDT closes up over any 30m            48.2%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by GBPUSDUSDT move size (breakeven 52.6%)
+  ≥ 0.03%     54.3% (n=197, floor 47.3%)
+  ≥ 0.04%     46.8% (n=139, floor 38.7%)
+  ≥ 0.06%      45.1% (n=71, floor 34.0%)
+  ≥ 0.08%      35.1% (n=37, floor 21.8%)
+  ≥ 0.1%       30.0% (n=20, floor 14.5%)
+  ≥ 0.15%        16.7% (n=6, floor 3.0%)
+
+ETHUSDT by hold time
+  15m          51.1% (n=90, floor 41.0%)
+  30m          45.1% (n=71, floor 34.0%)
+  60m          36.2% (n=69, floor 25.9%)
+  120m         44.4% (n=63, floor 32.8%)
+
+
+################ W=60m · side=pump · full (--days 104) ################
+
+> peeperbot@0.0.0 bot:fade
+> npm run fade --workspace=apps/prdt-bot -- --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 60 --hold 60 --lead-move 0.08 --own-move 0.20 --side pump --sweep 0.04,0.06,0.08,0.10,0.15,0.20 --hold-sweep 15,30,60,120 --days 104
+
+
+> @peeperbot/prdt-bot@0.0.0 fade
+> tsx src/cli.ts fade --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 60 --hold 60 --lead-move 0.08 --own-move 0.20 --side pump --sweep 0.04,0.06,0.08,0.10,0.15,0.20 --hold-sweep 15,30,60,120 --days 104
+
+[fade] fetching 9984 × 15m bars each for GBPUSDUSDT, ETHUSDT…
+[feed] primary unavailable; using fallback source "gate"
+
+═══════ Fade · GBPUSDUSDT confirms → ETHUSDT ═══════
+GBPUSDUSDT pumped ≥ 0.08% and ETHUSDT pumped ≥ 0.20% over 60m → bet DOWN on ETHUSDT for 60m
+period 2026-09-05 → 2026-12-18 (UTC) · 9984 aligned 15m bars · breakeven 52.6% · 1.1 trades/day
+
+The plan
+  all setups                         n=  115  win  46.1%  (95% floor  37.3%)  avg  -0.072%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2026-09-05)     n=   44  win  43.2%  (95% floor  29.7%)  avg  -0.070%  no edge
+  middle third (from 2026-10-09)     n=   30  win  46.7%  (95% floor  30.2%)  avg  -0.138%  no edge
+  newest third (from 2026-11-13)     n=   41  win  48.8%  (95% floor  34.3%)  avg  -0.026%  no edge
+
+Bet direction
+  UP   (after a joint dump)          —
+  DOWN (after a joint pump)          n=  115  win  46.1%  (95% floor  37.3%)  avg  -0.072%  no edge
+
+Session
+  Asia                               n=   26  win  53.8%  (95% floor  35.5%)  avg   0.145%  unproven
+  London                             n=   46  win  37.0%  (95% floor  24.5%)  avg  -0.236%  no edge
+  NY                                 n=   43  win  51.2%  (95% floor  36.8%)  avg  -0.027%  no edge
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=   33   28.7% of trades
+  scraped a win                      n=   20   17.4% of trades
+  narrow loss                        n=   16   13.9% of trades
+  was right, then gave it back       n=   20   17.4% of trades
+  loss                               n=   19   16.5% of trades
+  complete blowout                   n=    7    6.1% of trades
+
+Controls
+  ETHUSDT moved, GBPUSDUSDT did NOT confirm n= 1017  win  53.8%  (95% floor  50.7%)  avg   0.009%  unproven
+  ETHUSDT closes up over any 60m            49.4%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by GBPUSDUSDT move size (breakeven 52.6%)
+  ≥ 0.04%     50.8% (n=260, floor 44.7%)
+  ≥ 0.06%     49.4% (n=176, floor 42.1%)
+  ≥ 0.08%     46.1% (n=115, floor 37.3%)
+  ≥ 0.1%       42.9% (n=77, floor 32.4%)
+  ≥ 0.15%      40.0% (n=25, floor 23.4%)
+  ≥ 0.2%         25.0% (n=8, floor 7.1%)
+
+ETHUSDT by hold time
+  15m         54.0% (n=198, floor 47.1%)
+  30m         46.9% (n=143, floor 38.9%)
+  60m         46.1% (n=115, floor 37.3%)
+  120m        44.7% (n=103, floor 35.4%)
+
+
+################ W=60m · side=pump · older-half (--days 52 --skip-days 52) ################
+
+> peeperbot@0.0.0 bot:fade
+> npm run fade --workspace=apps/prdt-bot -- --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 60 --hold 60 --lead-move 0.08 --own-move 0.20 --side pump --sweep 0.04,0.06,0.08,0.10,0.15,0.20 --hold-sweep 15,30,60,120 --days 52 --skip-days 52
+
+
+> @peeperbot/prdt-bot@0.0.0 fade
+> tsx src/cli.ts fade --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 60 --hold 60 --lead-move 0.08 --own-move 0.20 --side pump --sweep 0.04,0.06,0.08,0.10,0.15,0.20 --hold-sweep 15,30,60,120 --days 52 --skip-days 52
+
+[fade] fetching 4992 × 15m bars each for GBPUSDUSDT, ETHUSDT…
+[feed] primary unavailable; using fallback source "gate"
+
+═══════ Fade · GBPUSDUSDT confirms → ETHUSDT ═══════
+GBPUSDUSDT pumped ≥ 0.08% and ETHUSDT pumped ≥ 0.20% over 60m → bet DOWN on ETHUSDT for 60m
+period 2026-09-05 → 2026-10-27 (UTC) · 4992 aligned 15m bars · breakeven 52.6% · 1.1 trades/day
+
+The plan
+  all setups                         n=   59  win  42.4%  (95% floor  30.6%)  avg  -0.096%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2026-09-05)     n=   22  win  36.4%  (95% floor  19.7%)  avg  -0.286%  no edge
+  middle third (from 2026-09-22)     n=   22  win  50.0%  (95% floor  30.7%)  avg   0.147%  no edge
+  newest third (from 2026-10-09)     n=   15  win  40.0%  (95% floor  19.8%)  avg  -0.175%  no edge
+
+Bet direction
+  UP   (after a joint dump)          —
+  DOWN (after a joint pump)          n=   59  win  42.4%  (95% floor  30.6%)  avg  -0.096%  no edge
+
+Session
+  Asia                               n=   14  win  42.9%  (95% floor  21.4%)  avg  -0.045%  no edge
+  London                             n=   27  win  40.7%  (95% floor  24.5%)  avg  -0.214%  no edge
+  NY                                 n=   18  win  44.4%  (95% floor  24.6%)  avg   0.039%  no edge
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=   16   27.1% of trades
+  scraped a win                      n=    9   15.3% of trades
+  narrow loss                        n=    9   15.3% of trades
+  was right, then gave it back       n=   11   18.6% of trades
+  loss                               n=   10   16.9% of trades
+  complete blowout                   n=    4    6.8% of trades
+
+Controls
+  ETHUSDT moved, GBPUSDUSDT did NOT confirm n=  482  win  53.1%  (95% floor  48.6%)  avg   0.004%  unproven
+  ETHUSDT closes up over any 60m            50.4%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by GBPUSDUSDT move size (breakeven 52.6%)
+  ≥ 0.04%     45.8% (n=120, floor 37.2%)
+  ≥ 0.06%      45.9% (n=85, floor 35.7%)
+  ≥ 0.08%      42.4% (n=59, floor 30.6%)
+  ≥ 0.1%       44.4% (n=36, floor 29.5%)
+  ≥ 0.15%      36.4% (n=11, floor 15.2%)
+  ≥ 0.2%         33.3% (n=3, floor 6.1%)
+
+ETHUSDT by hold time
+  15m          57.0% (n=93, floor 46.8%)
+  30m          50.0% (n=72, floor 38.7%)
+  60m          42.4% (n=59, floor 30.6%)
+  120m         39.6% (n=53, floor 27.6%)
+
+
+################ W=60m · side=pump · recent-half (--days 52) ################
+
+> peeperbot@0.0.0 bot:fade
+> npm run fade --workspace=apps/prdt-bot -- --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 60 --hold 60 --lead-move 0.08 --own-move 0.20 --side pump --sweep 0.04,0.06,0.08,0.10,0.15,0.20 --hold-sweep 15,30,60,120 --days 52
+
+
+> @peeperbot/prdt-bot@0.0.0 fade
+> tsx src/cli.ts fade --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 60 --hold 60 --lead-move 0.08 --own-move 0.20 --side pump --sweep 0.04,0.06,0.08,0.10,0.15,0.20 --hold-sweep 15,30,60,120 --days 52
+
+[fade] fetching 4992 × 15m bars each for GBPUSDUSDT, ETHUSDT…
+[feed] primary unavailable; using fallback source "gate"
+
+═══════ Fade · GBPUSDUSDT confirms → ETHUSDT ═══════
+GBPUSDUSDT pumped ≥ 0.08% and ETHUSDT pumped ≥ 0.20% over 60m → bet DOWN on ETHUSDT for 60m
+period 2026-10-27 → 2026-12-18 (UTC) · 4992 aligned 15m bars · breakeven 52.6% · 1.1 trades/day
+
+The plan
+  all setups                         n=   56  win  50.0%  (95% floor  37.3%)  avg  -0.046%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2026-10-27)     n=   15  win  53.3%  (95% floor  30.1%)  avg  -0.101%  unproven
+  middle third (from 2026-11-13)     n=   17  win  64.7%  (95% floor  41.3%)  avg   0.286%  unproven
+  newest third (from 2026-11-30)     n=   24  win  37.5%  (95% floor  21.2%)  avg  -0.247%  no edge
+
+Bet direction
+  UP   (after a joint dump)          —
+  DOWN (after a joint pump)          n=   56  win  50.0%  (95% floor  37.3%)  avg  -0.046%  no edge
+
+Session
+  Asia                               n=   12  win  66.7%  (95% floor  39.1%)  avg   0.367%  unproven
+  London                             n=   19  win  31.6%  (95% floor  15.4%)  avg  -0.268%  no edge
+  NY                                 n=   25  win  56.0%  (95% floor  37.1%)  avg  -0.075%  unproven
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=   17   30.4% of trades
+  scraped a win                      n=   11   19.6% of trades
+  narrow loss                        n=    7   12.5% of trades
+  was right, then gave it back       n=    9   16.1% of trades
+  loss                               n=    9   16.1% of trades
+  complete blowout                   n=    3    5.4% of trades
+
+Controls
+  ETHUSDT moved, GBPUSDUSDT did NOT confirm n=  535  win  54.4%  (95% floor  50.2%)  avg   0.013%  unproven
+  ETHUSDT closes up over any 60m            48.4%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by GBPUSDUSDT move size (breakeven 52.6%)
+  ≥ 0.04%     55.0% (n=140, floor 46.7%)
+  ≥ 0.06%      52.7% (n=91, floor 42.6%)
+  ≥ 0.08%      50.0% (n=56, floor 37.3%)
+  ≥ 0.1%       41.5% (n=41, floor 27.8%)
+  ≥ 0.15%      42.9% (n=14, floor 21.4%)
+  ≥ 0.2%         20.0% (n=5, floor 3.6%)
+
+ETHUSDT by hold time
+  15m         51.4% (n=105, floor 42.0%)
+  30m          43.7% (n=71, floor 32.7%)
+  60m          50.0% (n=56, floor 37.3%)
+  120m         50.0% (n=50, floor 36.6%)
+
+
+################ W=120m · side=pump · full (--days 104) ################
+
+> peeperbot@0.0.0 bot:fade
+> npm run fade --workspace=apps/prdt-bot -- --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 120 --hold 120 --lead-move 0.12 --own-move 0.30 --side pump --sweep 0.06,0.08,0.12,0.15,0.20,0.30 --hold-sweep 15,30,60,120 --days 104
+
+
+> @peeperbot/prdt-bot@0.0.0 fade
+> tsx src/cli.ts fade --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 120 --hold 120 --lead-move 0.12 --own-move 0.30 --side pump --sweep 0.06,0.08,0.12,0.15,0.20,0.30 --hold-sweep 15,30,60,120 --days 104
+
+[fade] fetching 9984 × 15m bars each for GBPUSDUSDT, ETHUSDT…
+[feed] primary unavailable; using fallback source "gate"
+
+═══════ Fade · GBPUSDUSDT confirms → ETHUSDT ═══════
+GBPUSDUSDT pumped ≥ 0.12% and ETHUSDT pumped ≥ 0.30% over 120m → bet DOWN on ETHUSDT for 120m
+period 2026-09-05 → 2026-12-18 (UTC) · 9984 aligned 15m bars · breakeven 52.6% · 0.6 trades/day
+
+The plan
+  all setups                         n=   65  win  47.7%  (95% floor  36.0%)  avg   0.025%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2026-09-05)     n=   21  win  52.4%  (95% floor  32.4%)  avg   0.200%  no edge
+  middle third (from 2026-10-09)     n=   18  win  50.0%  (95% floor  29.0%)  avg   0.017%  no edge
+  newest third (from 2026-11-13)     n=   26  win  42.3%  (95% floor  25.5%)  avg  -0.110%  no edge
+
+Bet direction
+  UP   (after a joint dump)          —
+  DOWN (after a joint pump)          n=   65  win  47.7%  (95% floor  36.0%)  avg   0.025%  no edge
+
+Session
+  Asia                               n=   10  win  40.0%  (95% floor  16.8%)  avg  -0.048%  no edge
+  London                             n=   31  win  54.8%  (95% floor  37.8%)  avg  -0.023%  unproven
+  NY                                 n=   24  win  41.7%  (95% floor  24.5%)  avg   0.118%  no edge
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=   20   30.8% of trades
+  scraped a win                      n=   11   16.9% of trades
+  narrow loss                        n=   10   15.4% of trades
+  was right, then gave it back       n=    9   13.8% of trades
+  loss                               n=   11   16.9% of trades
+  complete blowout                   n=    4    6.2% of trades
+
+Controls
+  ETHUSDT moved, GBPUSDUSDT did NOT confirm n=  574  win  51.9%  (95% floor  47.8%)  avg   0.016%  no edge
+  ETHUSDT closes up over any 120m           50.3%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by GBPUSDUSDT move size (breakeven 52.6%)
+  ≥ 0.06%     44.5% (n=146, floor 36.7%)
+  ≥ 0.08%     51.4% (n=109, floor 42.1%)
+  ≥ 0.12%      47.7% (n=65, floor 36.0%)
+  ≥ 0.15%      45.0% (n=40, floor 30.7%)
+  ≥ 0.2%       50.0% (n=18, floor 29.0%)
+  ≥ 0.3%        60.0% (n=5, floor 23.1%)
+
+ETHUSDT by hold time
+  15m         50.5% (n=192, floor 43.5%)
+  30m         53.7% (n=121, floor 44.9%)
+  60m          51.8% (n=83, floor 41.2%)
+  120m         47.7% (n=65, floor 36.0%)
+
+
+################ W=120m · side=pump · older-half (--days 52 --skip-days 52) ################
+
+> peeperbot@0.0.0 bot:fade
+> npm run fade --workspace=apps/prdt-bot -- --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 120 --hold 120 --lead-move 0.12 --own-move 0.30 --side pump --sweep 0.06,0.08,0.12,0.15,0.20,0.30 --hold-sweep 15,30,60,120 --days 52 --skip-days 52
+
+
+> @peeperbot/prdt-bot@0.0.0 fade
+> tsx src/cli.ts fade --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 120 --hold 120 --lead-move 0.12 --own-move 0.30 --side pump --sweep 0.06,0.08,0.12,0.15,0.20,0.30 --hold-sweep 15,30,60,120 --days 52 --skip-days 52
+
+[fade] fetching 4992 × 15m bars each for GBPUSDUSDT, ETHUSDT…
+[feed] primary unavailable; using fallback source "gate"
+
+═══════ Fade · GBPUSDUSDT confirms → ETHUSDT ═══════
+GBPUSDUSDT pumped ≥ 0.12% and ETHUSDT pumped ≥ 0.30% over 120m → bet DOWN on ETHUSDT for 120m
+period 2026-09-05 → 2026-10-27 (UTC) · 4992 aligned 15m bars · breakeven 52.6% · 0.6 trades/day
+
+The plan
+  all setups                         n=   29  win  51.7%  (95% floor  34.4%)  avg   0.093%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2026-09-05)     n=    8  win  25.0%  (95% floor   7.1%)  avg  -0.107%  no edge
+  middle third (from 2026-09-22)     n=   13  win  69.2%  (95% floor  42.4%)  avg   0.389%  unproven
+  newest third (from 2026-10-09)     n=    8  win  50.0%  (95% floor  21.5%)  avg  -0.189%  no edge
+
+Bet direction
+  UP   (after a joint dump)          —
+  DOWN (after a joint pump)          n=   29  win  51.7%  (95% floor  34.4%)  avg   0.093%  no edge
+
+Session
+  Asia                               n=    5  win  40.0%  (95% floor  11.8%)  avg  -0.083%  no edge
+  London                             n=   16  win  56.3%  (95% floor  33.2%)  avg   0.150%  unproven
+  NY                                 n=    8  win  50.0%  (95% floor  21.5%)  avg   0.089%  no edge
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=   10   34.5% of trades
+  scraped a win                      n=    5   17.2% of trades
+  narrow loss                        n=    2    6.9% of trades
+  was right, then gave it back       n=    7   24.1% of trades
+  loss                               n=    3   10.3% of trades
+  complete blowout                   n=    2    6.9% of trades
+
+Controls
+  ETHUSDT moved, GBPUSDUSDT did NOT confirm n=  263  win  50.2%  (95% floor  44.2%)  avg  -0.004%  no edge
+  ETHUSDT closes up over any 120m           51.4%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by GBPUSDUSDT move size (breakeven 52.6%)
+  ≥ 0.06%      40.5% (n=79, floor 30.4%)
+  ≥ 0.08%      47.4% (n=57, floor 35.0%)
+  ≥ 0.12%      51.7% (n=29, floor 34.4%)
+  ≥ 0.15%      38.9% (n=18, floor 20.3%)
+  ≥ 0.2%        50.0% (n=8, floor 21.5%)
+  ≥ 0.3%                               —
+
+ETHUSDT by hold time
+  15m          48.8% (n=80, floor 38.1%)
+  30m          51.0% (n=49, floor 37.5%)
+  60m          54.3% (n=35, floor 38.2%)
+  120m         51.7% (n=29, floor 34.4%)
+
+
+################ W=120m · side=pump · recent-half (--days 52) ################
+
+> peeperbot@0.0.0 bot:fade
+> npm run fade --workspace=apps/prdt-bot -- --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 120 --hold 120 --lead-move 0.12 --own-move 0.30 --side pump --sweep 0.06,0.08,0.12,0.15,0.20,0.30 --hold-sweep 15,30,60,120 --days 52
+
+
+> @peeperbot/prdt-bot@0.0.0 fade
+> tsx src/cli.ts fade --lead GBPUSDUSDT --target ETHUSDT --bar 15m --window 120 --hold 120 --lead-move 0.12 --own-move 0.30 --side pump --sweep 0.06,0.08,0.12,0.15,0.20,0.30 --hold-sweep 15,30,60,120 --days 52
+
+[fade] fetching 4992 × 15m bars each for GBPUSDUSDT, ETHUSDT…
+[feed] primary unavailable; using fallback source "gate"
+
+═══════ Fade · GBPUSDUSDT confirms → ETHUSDT ═══════
+GBPUSDUSDT pumped ≥ 0.12% and ETHUSDT pumped ≥ 0.30% over 120m → bet DOWN on ETHUSDT for 120m
+period 2026-10-27 → 2026-12-18 (UTC) · 4992 aligned 15m bars · breakeven 52.6% · 0.7 trades/day
+
+The plan
+  all setups                         n=   36  win  44.4%  (95% floor  29.5%)  avg  -0.029%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2026-10-27)     n=   10  win  50.0%  (95% floor  23.7%)  avg   0.181%  no edge
+  middle third (from 2026-11-13)     n=    9  win  55.6%  (95% floor  26.7%)  avg   0.440%  unproven
+  newest third (from 2026-11-30)     n=   17  win  35.3%  (95% floor  17.3%)  avg  -0.401%  no edge
+
+Bet direction
+  UP   (after a joint dump)          —
+  DOWN (after a joint pump)          n=   36  win  44.4%  (95% floor  29.5%)  avg  -0.029%  no edge
+
+Session
+  Asia                               n=    5  win  40.0%  (95% floor  11.8%)  avg  -0.013%  no edge
+  London                             n=   15  win  53.3%  (95% floor  30.1%)  avg  -0.208%  unproven
+  NY                                 n=   16  win  37.5%  (95% floor  18.5%)  avg   0.133%  no edge
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=   10   27.8% of trades
+  scraped a win                      n=    6   16.7% of trades
+  narrow loss                        n=    8   22.2% of trades
+  was right, then gave it back       n=    2    5.6% of trades
+  loss                               n=    8   22.2% of trades
+  complete blowout                   n=    2    5.6% of trades
+
+Controls
+  ETHUSDT moved, GBPUSDUSDT did NOT confirm n=  310  win  53.2%  (95% floor  47.7%)  avg   0.031%  unproven
+  ETHUSDT closes up over any 120m           49.3%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by GBPUSDUSDT move size (breakeven 52.6%)
+  ≥ 0.06%      49.3% (n=67, floor 37.7%)
+  ≥ 0.08%      56.6% (n=53, floor 43.3%)
+  ≥ 0.12%      44.4% (n=36, floor 29.5%)
+  ≥ 0.15%      50.0% (n=22, floor 30.7%)
+  ≥ 0.2%       50.0% (n=10, floor 23.7%)
+  ≥ 0.3%        60.0% (n=5, floor 23.1%)
+
+ETHUSDT by hold time
+  15m         51.8% (n=112, floor 42.6%)
+  30m          55.6% (n=72, floor 44.1%)
+  60m          50.0% (n=48, floor 36.4%)
+  120m         44.4% (n=36, floor 29.5%)
+

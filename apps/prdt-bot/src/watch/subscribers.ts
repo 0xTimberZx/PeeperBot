@@ -206,11 +206,11 @@ export const TIPS: readonly string[] = [
   "💡 Every alert gets a follow-up under it once the round settles, showing how it played out. If a bet starts going badly against you mid-round, you'll get a short warning too.",
   "💡 Alerts sent 09:00–10:30 New York time carry a caution: around the US open, moves tend to keep going, and these calls have won less often.",
   "💡 Size it small. Even the best setups here lose about 4 times in 10, and losing streaks of 4–5 happen. Only bet what you're fine losing.",
-  "💡 You're in control: /stop pauses alerts and keeps your record, /purge deletes everything I hold about you, /help shows what's kept. That's the last tip; from here I'll only message you with alerts.",
+  "💡 You're in control: /stop pauses alerts and keeps your record, /purge deletes everything I hold about you, /streak shows the bot's winning streaks, /help shows what's kept. That's the last tip; from here I'll only message you with alerts.",
 ];
 
 /** A command sent to the bot, or null if the text isn't one. */
-export type BotCommand = "start" | "stop" | "purge" | "purge-confirm" | "help";
+export type BotCommand = "start" | "stop" | "purge" | "purge-confirm" | "help" | "streak";
 
 export function parseCommand(text: string): BotCommand | null {
   const t = text.trim().toLowerCase();
@@ -223,6 +223,7 @@ export function parseCommand(text: string): BotCommand | null {
   if (cmd === "purge" || cmd === "delete" || cmd === "forget") return arg?.trim() === "confirm" ? "purge-confirm" : "purge";
   if (cmd === "purge_confirm") return "purge-confirm";
   if (cmd === "help") return "help";
+  if (cmd === "streak" || cmd === "streaks") return "streak";
   return null;
 }
 
@@ -232,6 +233,7 @@ export const WELCOME =
   "Even the best setups here lose about 4 times in 10.\n\n" +
   "Reply won, lost or missed to an alert to keep your own record.\n\n" +
   "What I keep about you: your chat id, when you joined, which alerts I sent you and your won / lost / missed replies. No name, username or phone number.\n\n" +
+  "/streak — the bot's current, best and average winning streaks\n" +
   "/stop — stop the alerts (your record is kept)\n" +
   "/purge — delete everything I hold about you\n" +
   "/help — this message";

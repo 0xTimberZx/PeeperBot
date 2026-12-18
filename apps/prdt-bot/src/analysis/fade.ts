@@ -36,6 +36,11 @@ export interface FadeParams {
   /** Minimum target move the same way over the window (0.0015 = 0.15%). */
   ownMovePct: number;
   side: FadeSide;
+  /**
+   * The lead confirms by moving OPPOSITE the target (e.g. a dollar index: dollar
+   * up while the coin dumped → bet the coin UP). Omitted/false = same way, as before.
+   */
+  invertLead?: boolean;
 }
 
 export const DEFAULT_FADE_PARAMS: FadeParams = {
@@ -97,7 +102,7 @@ export function findFadeEvents(
     const d = ownPct > 0 ? 1 : -1;
     const sideOk = params.side === "both" || (params.side === "dump" ? d === -1 : d === 1);
     const ownOk = ownPct * d >= params.ownMovePct;
-    const leadOk = leadPct * d >= params.leadMovePct;
+    const leadOk = leadPct * d * (params.invertLead === true ? -1 : 1) >= params.leadMovePct;
     if (!sideOk || !ownOk || leadOk !== confirm) {
       i++;
       continue;
@@ -206,9 +211,12 @@ export function formatFade(
   const bet = p.side === "dump" ? "bet UP" : p.side === "pump" ? "bet DOWN" : "bet against it";
   const r = (label: string, b: Bucket): string => row(label, b, be);
   const days = Math.max(1, (report.lastTime - report.firstTime) / 86_400_000);
+  const leadWhat =
+    p.invertLead !== true ? what : p.side === "dump" ? "pumped" : p.side === "pump" ? "dumped" : "moved the other way";
   return [
-    `═══════ Fade · ${opts.lead} confirms → ${opts.target} ═══════`,
-    `${opts.lead} ${what} ≥ ${pct(p.leadMovePct, 2)} and ${opts.target} ${what} ≥ ${pct(p.ownMovePct, 2)} over ${win}m → ${bet} on ${opts.target} for ${hold}m`,
+    `═══════ Fade · ${opts.lead} confirms${p.invertLead === true ? " (inverted)" : ""} → ${opts.target} ═══════`,
+    `${opts.lead} ${leadWhat} ≥ ${pct(p.leadMovePct, 2)} and ${opts.target} ${what} ≥ ${pct(p.ownMovePct, 2)} over ${win}m → ${bet} on ${opts.target} for ${hold}m` +
+      (p.invertLead === true ? " (--invert-lead)" : ""),
     `period ${day(report.firstTime)} → ${day(report.lastTime)} (UTC) · ${report.bars} aligned ${opts.barMin}m bars · breakeven ${pct(be)} · ${(report.all.n / days).toFixed(1)} trades/day`,
     "",
     "The plan",

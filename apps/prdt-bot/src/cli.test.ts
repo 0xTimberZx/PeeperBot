@@ -62,7 +62,7 @@ vi.mock("node:fs/promises", async () => {
   };
 });
 
-import { cmdBacktest, cmdSweep } from "./cli.js";
+import { cmdBacktest, cmdLeadLag, cmdSweep } from "./cli.js";
 import { fetchHistory } from "./feed/binance.js";
 import { runBacktest } from "./engine/backtest.js";
 import { access, readFile } from "node:fs/promises";
@@ -114,5 +114,21 @@ describe("CLI sweep", () => {
     // No signal fetch when a fixture is supplied; one backtest per window.
     expect(mockedFetchHistory).not.toHaveBeenCalled();
     expect(mockedRunBacktest).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("CLI leadlag", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("--skip-days ends both fetches that many days ago", async () => {
+    const now = Date.UTC(2026, 11, 18);
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mockedFetchHistory.mockResolvedValue([]);
+    await cmdLeadLag(new Map([["lead", "USDTEUR"], ["skip-days", "540"], ["invert-lead", "true"]]));
+    expect(mockedFetchHistory).toHaveBeenCalledTimes(2);
+    for (const [opts] of mockedFetchHistory.mock.calls) expect(opts.endTime).toBe(now - 540 * 86_400_000);
+    vi.restoreAllMocks();
   });
 });

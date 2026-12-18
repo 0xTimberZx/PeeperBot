@@ -42,6 +42,14 @@ describe("leadLag", () => {
     expect(e!.followPct).toBeCloseTo(0.01, 6);
   });
 
+  it("with invertLead, calls BTC AGAINST the lead (dollar up → BTC DOWN)", () => {
+    const lead = [1, 1, 1, 1.005, 1.02, 1.02, 1.02];
+    const btc = [100, 100, 100, 100, 100, 99.5, 99];
+    expect(findEvents(candles(lead), candles(btc), P)[0]).toMatchObject({ dir: "UP", followed: false });
+    const [e] = findEvents(candles(lead), candles(btc), { ...P, invertLead: true });
+    expect(e).toMatchObject({ dir: "DOWN", timing: "led", followed: true });
+  });
+
   it("calls it concurrent when BTC already moved the same way", () => {
     const lead = [1, 1, 1, 0.995, 0.98, 0.98, 0.98];
     const btc = [100, 100, 100, 99.5, 99, 99, 99];
@@ -80,6 +88,11 @@ describe("leadLag", () => {
     expect(r.byDir.UP.n).toBe(1);
     expect(r.byDir.DOWN.n).toBe(0);
     expect(r.all.wilsonLow).toBeLessThan(0.526); // one win proves nothing
+    // Thirds partition the events, split by direction too.
+    expect(r.thirds).toHaveLength(3);
+    expect(r.thirds.reduce((s, t) => s + t.all.n, 0)).toBe(r.all.n);
+    expect(r.thirds.reduce((s, t) => s + t.up.n + t.down.n, 0)).toBe(r.all.n);
+    expect(r.firstTime).toBeLessThan(r.lastTime);
   });
 
   it("wilson floor tightens with sample size", () => {

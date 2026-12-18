@@ -406,6 +406,11 @@ export class TelegramInbox {
     await this.sendTo(this.chatId, text, replyTo);
   }
 
+  /** Set the command menu Telegram shows under the message box. */
+  async setCommands(commands: readonly { command: string; description: string }[]): Promise<void> {
+    await this.call("setMyCommands", { commands }, 15_000);
+  }
+
   /** Send to any chat, optionally as a reply. Returns Telegram's message id. */
   async sendTo(chatId: string, text: string, replyTo?: number): Promise<number | undefined> {
     const r = await this.call<{ message_id?: number }>(

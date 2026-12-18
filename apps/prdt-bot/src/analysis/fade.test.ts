@@ -47,6 +47,25 @@ describe("fade", () => {
     expect(e!.won).toBe(true);
   });
 
+  it("with invertLead, the lead confirms by moving AGAINST the target", () => {
+    // Lead (a dollar index) +2% while the target dumped 0.5% → bet the target UP.
+    const lead = [100, 100, 102, 102, 102, 102];
+    const target = [100, 100, 99.5, 90, 99.8, 50];
+    expect(findFadeEvents(candles(lead), candles(target), P)).toHaveLength(0);
+    const [e, ...rest] = findFadeEvents(candles(lead), candles(target), { ...P, invertLead: true });
+    expect(rest).toHaveLength(0);
+    expect(e).toMatchObject({ bet: "UP", won: true });
+    // A same-way lead move no longer confirms once inverted.
+    expect(findFadeEvents(candles([100, 100, 98, 98, 98, 98]), candles(target), { ...P, invertLead: true })).toHaveLength(0);
+    // Mirror: lead dumps while the target pumps → bet DOWN.
+    const [m] = findFadeEvents(candles([100, 100, 98, 98, 98, 98]), candles([100, 100, 100.5, 100.5, 100.2, 100.2]), {
+      ...P,
+      side: "pump",
+      invertLead: true,
+    });
+    expect(m).toMatchObject({ bet: "DOWN", won: true });
+  });
+
   it("scores a flat settle as a loss and holds one position at a time", () => {
     // Setups at bars 2 and 3; the second lands while the first is open.
     const lead = [100, 100, 98, 96, 96, 96, 96];

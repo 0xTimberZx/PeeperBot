@@ -23,6 +23,7 @@ import type { Dir } from "../analysis/prdtJournal.js";
 import { FadeOutcomeLog, callKey, handleReplies, latestOutcomes, TelegramError, type TelegramInbox, type TgMessage } from "./fadeReplies.js";
 import { FadeReviewLog, formatReviewMessage, reviewFadeCall } from "./fadeReview.js";
 import { PURGE_ASK, WELCOME, parseCommand, purgeDone, type SubscriberStore } from "./subscribers.js";
+import { formatStreaks, streakHighlight, streakStats } from "../analysis/streaks.js";
 import { describeGap, fmtPrice, gapAgainst, type GapState } from "../analysis/imbalance.js";
 import {
   readStage, SandwichLog, sandwichMessage, stageChangeMessage, stageLine,
@@ -534,7 +535,9 @@ export class FadeWatcher {
     if (cmd === null || this.inbox === null) return false;
     const isOwner = m.chatId === this.inbox.chatId;
     let text: string;
-    if (isOwner) {
+    if (cmd === "streak") {
+      text = this.streakReport();
+    } else if (isOwner) {
       text =
         cmd === "purge" || cmd === "purge-confirm"
           ? "This is the owner chat: it always gets every alert, and your record lives in the bot's main log, so /purge doesn't apply here."
@@ -586,6 +589,12 @@ export class FadeWatcher {
       if (a.outcome !== undefined) this.subscribers.addOutcome(chatId, a.outcome);
       await this.sendToSubscriber(chatId, a.text, a.replyTo);
     }
+  }
+
+  /** The /streak reply: streaks of the bot's own settled calls, price-scored. */
+  streakReport(): string {
+    const first = this.reviews?.readAll().reduce((m, r) => Math.min(m, r.alertTs), Infinity);
+    return formatStreaks(streakStats(this.settledResults()), first === undefined || first === Infinity ? null : first);
   }
 
   /** Settled results, oldest first, from the post-settle reviews (a win = finished in the bet's favour). */
@@ -1021,6 +1030,9 @@ export class FadeWatcher {
         live: false,
         ts: now,
       };
+      // Only on a rare, unusually long winning streak: a caution not to size up.
+      const streakLine = streakHighlight(streakStats(this.settledResults()));
+      if (streakLine !== null) alert.reason += `\n${streakLine}`;
       const receipts = await this.dispatcher.dispatch(alert);
       const telegramMessageId = receipts["telegram"]?.messageId;
       const confirmPct = confirm === null ? null : confirmMove(await confirmCandles, sig.barClose, this.cfg.params.windowBars, this.barMs);
