@@ -214,12 +214,14 @@ export function handleReplies(
   messages: readonly TgMessage[],
   calls: readonly FadeCall[],
   priorLog: readonly FadeOutcome[],
-  chatId: string
+  chatId: string,
+  /** Which of this chat's messages are which alert. Default: the owner's ids on each call. */
+  messageMap?: ReadonlyMap<number, FadeCall>
 ): ReplyAction[] {
   const actions: ReplyAction[] = [];
   const log = [...priorLog];
-  const byMessage = new Map<number, FadeCall>();
-  for (const c of calls) if (c.telegramMessageId !== undefined) byMessage.set(c.telegramMessageId, c);
+  const byMessage = new Map<number, FadeCall>(messageMap ?? []);
+  if (messageMap === undefined) for (const c of calls) if (c.telegramMessageId !== undefined) byMessage.set(c.telegramMessageId, c);
   const seen = new Set(priorLog.map((o) => o.sourceMessageId).filter((id): id is number => id !== undefined));
   const usage = "Reply to the alert with won, lost or missed (✅ / ❌ work too). \"undo\" clears your answer.";
 
@@ -285,7 +287,7 @@ export function handleReplies(
  * bot (409) — retrying those only floods the log.
  */
 export class TelegramError extends Error {
-  constructor(message: string, readonly transient: boolean, readonly retryAfterSec?: number) {
+  constructor(message: string, readonly transient: boolean, readonly retryAfterSec?: number, readonly status?: number) {
     super(message);
     this.name = "TelegramError";
   }
@@ -349,7 +351,7 @@ export class TelegramInbox {
     if (!res.ok || body.ok === false) {
       const transient = res.status === 429 || res.status >= 500;
       const why = body.description ?? res.statusText;
-      throw new TelegramError(`telegram ${method} ${res.status} ${why}`.trim(), transient, body.parameters?.retry_after);
+      throw new TelegramError(`telegram ${method} ${res.status} ${why}`.trim(), transient, body.parameters?.retry_after, res.status);
     }
     return body.result as T;
   }
@@ -401,11 +403,21 @@ export class TelegramInbox {
   }
 
   async reply(replyTo: number, text: string): Promise<void> {
-    await this.call(
+    await this.sendTo(this.chatId, text, replyTo);
+  }
+
+  /** Send to any chat, optionally as a reply. Returns Telegram's message id. */
+  async sendTo(chatId: string, text: string, replyTo?: number): Promise<number | undefined> {
+    const r = await this.call<{ message_id?: number }>(
       "sendMessage",
-      { chat_id: this.chatId, text, reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } },
+      {
+        chat_id: chatId,
+        text,
+        ...(replyTo === undefined ? {} : { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } }),
+      },
       15_000
     );
+    return r?.message_id;
   }
 }
 

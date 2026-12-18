@@ -14,14 +14,15 @@
 import { readFileSync, writeFileSync, appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { fetchKlines, intervalMs, type Candle, type Interval } from "../feed/binance.js";
-import { AlertDispatcher, type Alert } from "../alerts.js";
+import { AlertDispatcher, formatAlert, type Alert } from "../alerts.js";
 import { DEFAULT_FADE_PARAMS, type FadeParams } from "../analysis/fade.js";
 import { bandAt, DEFAULT_BAND_PARAMS, type BandParams } from "../analysis/band.js";
 import { wilsonLower } from "../analysis/leadLag.js";
 import { vaBreakSignal } from "../analysis/vaBreakout.js";
 import type { Dir } from "../analysis/prdtJournal.js";
-import { FadeOutcomeLog, callKey, handleReplies, latestOutcomes, TelegramError, type TelegramInbox } from "./fadeReplies.js";
+import { FadeOutcomeLog, callKey, handleReplies, latestOutcomes, TelegramError, type TelegramInbox, type TgMessage } from "./fadeReplies.js";
 import { FadeReviewLog, formatReviewMessage, reviewFadeCall } from "./fadeReview.js";
+import { PURGE_ASK, WELCOME, parseCommand, purgeDone, type SubscriberStore } from "./subscribers.js";
 import { describeGap, fmtPrice, gapAgainst, type GapState } from "../analysis/imbalance.js";
 import {
   readStage, SandwichLog, sandwichMessage, stageChangeMessage, stageLine,
@@ -457,6 +458,8 @@ export class FadeWatcher {
   private readonly shadowJournal: FadeJournal | null;
   private readonly sandwiches: SandwichLog | null;
   private nextSandwichCheck = 0;
+  /** /purge asked, waiting for "/purge confirm": chat id → when asked. */
+  private readonly purgeAsked = new Map<string, number>();
 
   constructor(
     private readonly cfg: FadeWatchConfig,
@@ -466,13 +469,120 @@ export class FadeWatcher {
     /** Reads your won / lost / missed replies. Null = replies are not read. */
     private readonly inbox: TelegramInbox | null = null,
     /** Gap map for "going against you" warnings. Null = warn without imbalance levels. */
-    private readonly imbalance: ImbalanceSource | null = null
+    private readonly imbalance: ImbalanceSource | null = null,
+    /** People who get the alerts by direct message. Null = owner chat only. */
+    private readonly subscribers: SubscriberStore | null = null
   ) {
     this.journal = cfg.journalPath ? new FadeJournal(cfg.journalPath) : null;
     this.outcomes = cfg.outcomesPath ? new FadeOutcomeLog(cfg.outcomesPath) : null;
     this.reviews = cfg.reviewsPath ? new FadeReviewLog(cfg.reviewsPath) : null;
     this.shadowJournal = cfg.shadowJournalPath ? new FadeJournal(cfg.shadowJournalPath) : null;
     this.sandwiches = cfg.sandwichesPath ? new SandwichLog(cfg.sandwichesPath) : null;
+  }
+
+  /** A chat that can never be reached again: the person blocked the bot or deleted their account. */
+  private static isGone(err: unknown): boolean {
+    const e = err as TelegramError;
+    return e instanceof TelegramError && (e.status === 403 || (e.status === 400 && /chat not found|user is deactivated/i.test(e.message)));
+  }
+
+  /** Send to one subscriber; if they blocked the bot, delete their data. Returns the message id. */
+  private async sendToSubscriber(chatId: string, text: string, replyTo?: number): Promise<number | undefined> {
+    if (this.inbox === null || this.subscribers === null) return undefined;
+    try {
+      return await this.inbox.sendTo(chatId, text, replyTo);
+    } catch (err) {
+      if (FadeWatcher.isGone(err)) {
+        this.subscribers.purge(chatId);
+        console.log("[fadewatch] a subscriber blocked the bot — their data was deleted");
+      } else {
+        console.error("[fadewatch] could not message a subscriber:", (err as Error).message);
+      }
+      return undefined;
+    }
+  }
+
+  /** A new alert: send it to every subscriber and remember where it went. */
+  private async broadcastAlert(alert: Alert, key: string, now: number): Promise<void> {
+    if (this.subscribers === null) return;
+    const text = formatAlert(alert);
+    for (const sub of this.subscribers.list()) {
+      if (sub.chatId === this.inbox?.chatId) continue;
+      const id = await this.sendToSubscriber(sub.chatId, text);
+      if (id !== undefined) this.subscribers.recordDelivery({ key, chatId: sub.chatId, messageId: id, ts: now }, now);
+    }
+  }
+
+  /** A follow-up on an alert (review, warning, second bet): under each subscriber's own copy of it. */
+  private async followUpSubscribers(call: FadeCall, textFor: (chatId: string) => string): Promise<void> {
+    if (this.subscribers === null) return;
+    for (const d of this.subscribers.deliveriesOf(callKey(call))) await this.sendToSubscriber(d.chatId, textFor(d.chatId), d.messageId);
+  }
+
+  /** A bot-wide note (e.g. confidence changed): to every subscriber. */
+  private async broadcastInfo(text: string): Promise<void> {
+    if (this.subscribers === null) return;
+    for (const sub of this.subscribers.list()) if (sub.chatId !== this.inbox?.chatId) await this.sendToSubscriber(sub.chatId, text);
+  }
+
+  /** /start, /stop, /purge, /help from any chat. Returns true if the message was a command. */
+  private async handleCommand(m: TgMessage, now: number): Promise<boolean> {
+    const cmd = parseCommand(m.text);
+    if (cmd === null || this.inbox === null) return false;
+    const isOwner = m.chatId === this.inbox.chatId;
+    let text: string;
+    if (isOwner) {
+      text =
+        cmd === "purge" || cmd === "purge-confirm"
+          ? "This is the owner chat: it always gets every alert, and your record lives in the bot's main log, so /purge doesn't apply here."
+          : "This is the owner chat — you already get every alert. Others can press Start on the bot to get them by direct message.";
+    } else if (this.subscribers === null) {
+      text = "Direct-message alerts aren't switched on for this bot yet. Nothing about you has been stored.";
+    } else if (cmd === "start" || cmd === "help") {
+      if (cmd === "start") this.subscribers.add(m.chatId, now);
+      text = WELCOME;
+    } else if (cmd === "stop") {
+      text = this.subscribers.remove(m.chatId)
+        ? "🔕 Stopped. You won't get alerts any more; your record is kept. /start to come back, /purge to delete everything."
+        : "You weren't subscribed. /start to get alerts.";
+    } else if (cmd === "purge") {
+      this.purgeAsked.set(m.chatId, now);
+      text = PURGE_ASK;
+    } else {
+      const asked = this.purgeAsked.get(m.chatId);
+      if (asked === undefined || now - asked > 10 * 60_000) {
+        text = "Send /purge first, then /purge confirm within 10 minutes.";
+      } else {
+        this.purgeAsked.delete(m.chatId);
+        text = purgeDone(this.subscribers.purge(m.chatId));
+        console.log("[fadewatch] a subscriber purged their data");
+      }
+    }
+    try {
+      if (isOwner) await this.inbox.reply(m.messageId, text);
+      else await this.inbox.sendTo(m.chatId, text, m.messageId);
+    } catch (err) {
+      console.error("[fadewatch] could not answer a command:", (err as Error).message);
+    }
+    return true;
+  }
+
+  /** A subscriber's won / lost / missed reply: logged to their own record only. */
+  private async handleSubscriberReplies(chatId: string, messages: TgMessage[]): Promise<void> {
+    if (this.subscribers === null || this.journal === null || this.inbox === null) return;
+    const calls = this.journal.readAll();
+    const byKey = new Map(calls.map((c) => [callKey(c), c]));
+    const map = new Map<number, FadeCall>();
+    for (const [mid, key] of this.subscribers.messagesOf(chatId)) {
+      const c = byKey.get(key);
+      if (c !== undefined) map.set(mid, c);
+    }
+    const mine = calls.filter((c) => [...map.values()].includes(c));
+    const actions = handleReplies(messages, mine, this.subscribers.outcomesOf(chatId), chatId, map);
+    for (const a of actions) {
+      if (a.outcome !== undefined) this.subscribers.addOutcome(chatId, a.outcome);
+      await this.sendToSubscriber(chatId, a.text, a.replyTo);
+    }
   }
 
   /** Settled results, oldest first, from the post-settle reviews (a win = finished in the bet's favour). */
@@ -501,14 +611,16 @@ export class FadeWatcher {
     const text = stageChangeMessage(prev, r, this.cfg.confidence, this.cfg.sandwich.enabled);
     console.log(`[fadewatch] stage ${prev} → ${r.stage} (last ${this.cfg.confidence.window}: ${r.wins} won)`);
     if (this.cfg.quiet === true) return r;
+    const note: Alert = {
+      symbol: this.cfg.targets.join("/"), timeframeMin: Math.round((this.cfg.params.holdBars * this.barMs) / 60_000), direction: "UP",
+      confidence: r.rate ?? 0, entryPrice: 0, reason: text, strategy: "fade-confidence", live: false, ts: now, kind: "info",
+    };
     try {
-      await this.dispatcher.dispatch({
-        symbol: this.cfg.targets.join("/"), timeframeMin: Math.round((this.cfg.params.holdBars * this.barMs) / 60_000), direction: "UP",
-        confidence: r.rate ?? 0, entryPrice: 0, reason: text, strategy: "fade-confidence", live: false, ts: now, kind: "info",
-      });
+      await this.dispatcher.dispatch(note);
     } catch (err) {
       console.error("[fadewatch] could not send the stage change:", (err as Error).message);
     }
+    await this.broadcastInfo(formatAlert(note));
     return r;
   }
 
@@ -566,6 +678,7 @@ export class FadeWatcher {
       } catch (err) {
         console.error("[fadewatch] could not send a sandwich alert:", (err as Error).message);
       }
+      await this.followUpSubscribers(call, () => text);
     }
     return triggered;
   }
@@ -670,6 +783,16 @@ export class FadeWatcher {
       } catch (err) {
         console.error("[fadewatch] could not send a review:", (err as Error).message);
       }
+      const subs = this.subscribers;
+      await this.followUpSubscribers(call, (chatId) => {
+        const theirs = subs === null ? undefined : latestOutcomes(subs.outcomesOf(chatId)).get(callKey(call));
+        return formatReviewMessage(call, review, {
+          lead: call.lead,
+          leadMovePct: this.cfg.params.leadMovePct,
+          ...(this.cfg.backtestBlowoutRate[call.symbol] === undefined ? {} : { backtestBlowoutRate: this.cfg.backtestBlowoutRate[call.symbol]! }),
+          ...(theirs === undefined ? {} : { yourAnswer: theirs }),
+        });
+      });
     }
     return reviewed;
   }
@@ -686,7 +809,21 @@ export class FadeWatcher {
       this.persist();
     }
     if (messages.length === 0) return;
-    const actions = handleReplies(messages, this.journal.readAll(), this.outcomes.readAll(), this.inbox.chatId);
+    const now = Date.now();
+    const owner: TgMessage[] = [];
+    const bySub = new Map<string, TgMessage[]>();
+    for (const m of messages) {
+      if (await this.handleCommand(m, now)) continue;
+      if (m.chatId === this.inbox.chatId) owner.push(m);
+      else if (this.subscribers?.has(m.chatId)) bySub.set(m.chatId, [...(bySub.get(m.chatId) ?? []), m]);
+      else if (this.subscribers !== null) {
+        // Someone who hasn't subscribed (or has stopped): nothing is stored, just say how.
+        await this.inbox.sendTo(m.chatId, "Send /start to get the fade alerts by direct message, or /help to see what's kept.", m.messageId).catch(() => undefined);
+      }
+    }
+    for (const [chatId, ms] of bySub) await this.handleSubscriberReplies(chatId, ms);
+    if (owner.length === 0) return;
+    const actions = handleReplies(owner, this.journal.readAll(), this.outcomes.readAll(), this.inbox.chatId);
     for (const a of actions) {
       if (a.outcome !== undefined) {
         this.outcomes.append(a.outcome);
@@ -878,6 +1015,7 @@ export class FadeWatcher {
         ...(confirm === null ? {} : { confirm: { symbol: confirm.symbol, pct: confirmPct } }),
         ...(band === undefined ? {} : { band }),
       });
+      await this.broadcastAlert(alert, callKey({ symbol, barClose: sig.barClose }), now);
     }
     // Open calls going against you: one warning each, no daily cap.
     try {
@@ -955,6 +1093,7 @@ export class FadeWatcher {
       } catch (err) {
         console.error("[fadewatch] could not send an against-warning:", (err as Error).message);
       }
+      await this.followUpSubscribers(call, () => text);
     }
     return sent;
   }

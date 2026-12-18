@@ -71,6 +71,8 @@ name: Fade watch
 # live record is printed at the end of each job.
 #
 # Secrets (same as the other watchers): TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID.
+# Optional SUBSCRIBER_KEY: turns on direct-message alerts for anyone who presses
+# Start on the bot (/stop, /purge to delete their data); encrypts that list.
 # Variables (optional): FADE_TARGETS (default BTCUSDT,ETHUSDT),
 #   FADE_LEAD_MOVE_PCT (1.5), FADE_OWN_MOVE_PCT (0.15), FADE_HOLD_MIN (30),
 #   FADE_MAX_LATE_SEC (120).
@@ -168,6 +170,9 @@ jobs:
           FEED_FALLBACKS: bybit
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          # Encrypts the direct-message subscriber list (data/fade-subscribers.enc.json).
+          # Unset = alerts go to the owner chat only. Never change it once set, or the list can't be read.
+          SUBSCRIBER_KEY: ${{ secrets.SUBSCRIBER_KEY }}
           FADE_TARGETS: ${{ vars.FADE_TARGETS }}
           FADE_LEAD_MOVE_PCT: ${{ vars.FADE_LEAD_MOVE_PCT }}
           FADE_OWN_MOVE_PCT: ${{ vars.FADE_OWN_MOVE_PCT }}
@@ -206,6 +211,7 @@ jobs:
         env:
           FEED_SOURCE: okx
           FEED_FALLBACKS: bybit
+          SUBSCRIBER_KEY: ${{ secrets.SUBSCRIBER_KEY }}
         # --shadow adds the shadow rules (pmhour, va30) to the log; still never alerted.
         run: npm run fadewatch --workspace=apps/prdt-bot -- --report --shadow
       - name: Save latch + journal

@@ -40,6 +40,7 @@ import { analyzeFade, formatFade, DEFAULT_FADE_PARAMS, type FadeParams, type Fad
 import { FadeWatcher, FadeJournal, SKIPPED_NOT_NEAR_LOW, TOP_OF_RANGE, confirmJoined, fadeWatchConfigFromEnv, inNyOpenWindow, isNearLowCall, isTopOfRange, scoreFadeCalls, type FadeCall } from "./watch/fadeWatch.js";
 import { AaveHealthMonitor, aaveConfigFrom } from "./watch/aaveHealthRun.js";
 import { FadeOutcomeLog, TelegramInbox, callKey, formatRecord, latestOutcomes, withAutoMissed, yourRecord } from "./watch/fadeReplies.js";
+import { SubscriberStore } from "./watch/subscribers.js";
 import { ImbalanceWatcher, imbalanceConfigFromEnv } from "./watch/imbalanceWatch.js";
 import { describeGap, describeStats, fmtPrice } from "./analysis/imbalance.js";
 import { analyzeBand, formatBand, DEFAULT_BAND_PARAMS, type BandParams } from "./analysis/band.js";
@@ -834,6 +835,17 @@ async function cmdFadeWatch(flags: Map<string, string>): Promise<void> {
     const score = await scoreFadeCalls(calls, Date.now(), priceAtSettle);
     const p = (x: number): string => `${(x * 100).toFixed(1)}%`;
     console.log(`\n═══════ Fade alerts — live record ═══════`);
+    {
+      const k = process.env.SUBSCRIBER_KEY?.trim();
+      if (k) {
+        try {
+          const n = new SubscriberStore(process.env.FADE_SUBSCRIBERS_PATH ?? "./data/fade-subscribers.enc.json", k).list().length;
+          console.log(`direct-message subscribers: ${n} (besides you)`);
+        } catch (err) {
+          console.log(`direct-message subscribers: unreadable — ${(err as Error).message}`);
+        }
+      }
+    }
     console.log(`${calls.length} alerts · ${score.settled} settled · ${score.pending} pending · breakeven ${p(breakeven)}`);
     if (score.settled > 0) {
       console.log(`win rate ${p(score.winRate)} (95% floor ${p(score.wilsonLow)}) — scored from the price at the alert, flat = loss`);
@@ -977,7 +989,19 @@ async function cmdFadeWatch(flags: Map<string, string>): Promise<void> {
   // and its gap map explains any open call that starts going against you.
   const imbalanceOff = process.env.IMBALANCE_OFF === "1" || flags.get("no-imbalance") === "true";
   const imbalance = imbalanceOff ? null : new ImbalanceWatcher(imbalanceConfigFromEnv(), dispatcher);
-  const watcher = new FadeWatcher(watchCfg, dispatcher, undefined, inbox, imbalance);
+  // Direct-message subscribers: on only with SUBSCRIBER_KEY (the file is encrypted with it).
+  const subKey = process.env.SUBSCRIBER_KEY?.trim();
+  let subscribers: SubscriberStore | null = null;
+  if (inbox !== null && subKey) {
+    try {
+      subscribers = new SubscriberStore(process.env.FADE_SUBSCRIBERS_PATH ?? "./data/fade-subscribers.enc.json", subKey);
+    } catch (err) {
+      // Never let a bad key stop your own alerts: run owner-only and say why.
+      console.error(`[fadewatch] direct-message subscribers OFF: ${(err as Error).message}`);
+    }
+  }
+  console.log(`[fadewatch] direct-message subscribers: ${subscribers === null ? "off (set SUBSCRIBER_KEY to turn on)" : subscribers.list().length}`);
+  const watcher = new FadeWatcher(watchCfg, dispatcher, undefined, inbox, imbalance, subscribers);
 
   // --review: grade every settled call not reviewed yet, however old. Logs only, no messages.
   if (flags.get("review") === "true") {
