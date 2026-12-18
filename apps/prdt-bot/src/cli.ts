@@ -1004,6 +1004,18 @@ async function cmdFadeWatch(flags: Map<string, string>): Promise<void> {
   }
   console.log(`[fadewatch] direct-message subscribers: ${subscribers === null ? "off (set SUBSCRIBER_KEY to turn on)" : subscribers.list().length}`);
   const watcher = new FadeWatcher(watchCfg, dispatcher, undefined, inbox, imbalance, subscribers);
+  // The bot's command menu in Telegram. Best-effort: never blocks the watch.
+  if (inbox !== null && flags.get("report") !== "true" && flags.get("review") !== "true") {
+    await inbox
+      .setCommands([
+        { command: "start", description: "Get the fade alerts by direct message" },
+        { command: "streak", description: "Current, best and average winning streaks" },
+        { command: "stop", description: "Stop the alerts (your record is kept)" },
+        { command: "purge", description: "Delete everything held about you" },
+        { command: "help", description: "What this bot does and what it keeps" },
+      ])
+      .catch((err: Error) => console.error("[fadewatch] could not set the command menu:", err.message));
+  }
 
   // --review: grade every settled call not reviewed yet, however old. Logs only, no messages.
   if (flags.get("review") === "true") {

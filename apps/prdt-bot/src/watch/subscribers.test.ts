@@ -222,3 +222,18 @@ describe("subscriber texts", () => {
     for (const t of [WELCOME, PURGE_ASK, ...TIPS, purgeDone({ subscribed: true, deliveries: 1, outcomes: 1 })]) expect(t).not.toMatch(/core/i);
   });
 });
+
+describe("/streak", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("answers anyone, owner included, with the bot's streaks", async () => {
+    expect(parseCommand("/streak")).toBe("streak");
+    const dir = mkdtempSync(join(tmpdir(), "fadestreak-"));
+    const tg = fakeTelegram();
+    const w = await watcherWith(dir, new SubscriberStore(join(dir, "subs.enc.json"), "key"));
+    tg.say(OWNER, "/streak");
+    tg.say(SUB, "/streaks");
+    await w.checkReplies(0);
+    expect(tg.sent.map((m) => m["chat_id"])).toEqual([OWNER, SUB]);
+    for (const m of tg.sent) expect(String(m["text"])).toContain("No settled calls yet");
+  });
+});
