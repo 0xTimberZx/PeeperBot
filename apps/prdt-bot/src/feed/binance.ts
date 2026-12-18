@@ -129,12 +129,24 @@ const OKX_BAR: Record<Interval, string> = {
  * `-SWAP` and remembered.
  */
 const okxSwapOnly = new Set<string>();
+/**
+ * OKX_SWAP: comma-separated symbols (e.g. "PUMPUSDT") to read from the OKX
+ * USDT perpetual even when a spot market exists, e.g. when the perp's history
+ * is longer. Unset (default) keeps spot-first.
+ */
+function okxForcedSwap(symbol: string): boolean {
+  return (process.env.OKX_SWAP ?? "")
+    .split(",")
+    .map((s) => s.trim().toUpperCase())
+    .includes(symbol.toUpperCase());
+}
 const okxSource: ExchangeSource = {
   name: "okx",
   maxLimit: 100,
   async fetchPage({ symbol, interval, endTime, limit }) {
     const { base, quote } = splitSymbol(symbol);
     const spot = `${base}-${quote}`;
+    if (okxForcedSwap(symbol)) okxSwapOnly.add(spot);
     const get = async (instId: string) => {
       // `after` returns bars strictly older than the ts; +1 includes endTime's bar.
       const params = new URLSearchParams({

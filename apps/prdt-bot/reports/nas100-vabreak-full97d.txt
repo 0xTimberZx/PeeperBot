@@ -1,0 +1,55 @@
+# NAS100 backtest · instrument US100-USDT-SWAP (OKX USDT-margined Nasdaq-100 index perpetual), fetched as
+# --target US100USDT via the feed's existing OKX spot->SWAP fallback (FEED_SOURCE=okx FEED_FALLBACKS=bybit).
+# Window: FULL HISTORY: 2026-09-10 09:15 UTC (first OKX 5m bar) -> 2026-12-16 ~06:00 UTC (run time), ~96.9 days
+# Only ~97 days of 5m history exist (listed 2026-09-10), so the usual 540d / older-540d pair could not be run;
+# this is full history + each half instead. Bars are continuous 24/7 (no timestamp gaps), but the index
+# perp is largely flat outside NQ futures hours (most weekend bars and ~22:00 UTC weekday bars are flat).
+# Data: real OKX history-candles, nothing estimated. The "period" line below is the tool's own output.
+
+> peeperbot@0.0.0 bot:vabreak
+> npm run vabreak --workspace=apps/prdt-bot -- --target US100USDT --days 97
+
+
+> @peeperbot/prdt-bot@0.0.0 vabreak
+> tsx src/cli.ts vabreak --target US100USDT --days 97
+
+[vabreak] fetching 27936 × 5m bars for US100USDT…
+
+period 2026-09-10 → 2026-12-16 · payout 1.9×
+═══════ 4h value-area break → next session boundary · US100USDT ═══════
+breakeven 52.6% · 748 trades
+
+BREAKOUT (close above VAH)
+  all, to next boundary      FOLLOW 44.3% (floor 39.0%, n=318)             FADE 54.4% (floor 48.9%, n=318) unproven
+    settle at asia           FOLLOW 49.4% (floor 38.8%, n=81)              FADE 50.6% (floor 40.0%, n=81)
+    settle at london         FOLLOW 44.9% (floor 35.0%, n=89)              FADE 52.8% (floor 42.5%, n=89) unproven
+    settle at nyopen         FOLLOW 40.4% (floor 30.9%, n=89)              FADE 58.4% (floor 48.0%, n=89) unproven
+    settle at nyclose        FOLLOW 42.4% (floor 30.6%, n=59)              FADE 55.9% (floor 43.3%, n=59) unproven
+  FIXED-HOLD FADE (every break, 376):
+    fade 15m                 47.6% (floor 42.6%, n=376)
+    fade 30m                 48.4% (floor 43.4%, n=376)
+    fade 60m                 54.3% (floor 49.2%, n=376) unproven
+    fade 30m by third (old / mid / new): 33.9% (floor 26.2%) n=127 / 59.3% (floor 50.5%) n=123 / 52.4% (floor 43.7%) n=126
+    fade 15m by third (old / mid / new): 33.9% (floor 26.2%) n=127 / 61.0% (floor 52.1%) n=123 / 48.4% (floor 39.9%) n=126
+    for reference, follow 30m 44.4% (floor 39.5%, n=376) · follow 60m 42.3% (floor 37.4%, n=376)
+  by third (old / mid / new), FOLLOW to boundary: 55.5% n=110 / 30.8% n=104 / 46.2% n=104
+  median hold 235 min
+
+BREAKDOWN (close below VAL)
+  all, to next boundary      FOLLOW 46.9% (floor 41.5%, n=320)             FADE 51.9% (floor 46.4%, n=320)
+    settle at asia           FOLLOW 38.5% (floor 28.4%, n=78)              FADE 61.5% (floor 50.4%, n=78) unproven
+    settle at london         FOLLOW 57.5% (floor 47.0%, n=87) unproven     FADE 41.4% (floor 31.6%, n=87)
+    settle at nyopen         FOLLOW 46.0% (floor 35.9%, n=87)              FADE 52.9% (floor 42.5%, n=87) unproven
+    settle at nyclose        FOLLOW 44.1% (floor 32.9%, n=68)              FADE 52.9% (floor 41.2%, n=68) unproven
+  FIXED-HOLD FADE (every break, 372):
+    fade 15m                 51.6% (floor 46.5%, n=372)
+    fade 30m                 54.0% (floor 49.0%, n=372) unproven
+    fade 60m                 50.5% (floor 45.5%, n=372)
+    fade 30m by third (old / mid / new): 54.0% (floor 45.3%) n=124 / 57.1% (floor 48.4%) n=126 / 50.8% (floor 42.1%) n=122
+    fade 15m by third (old / mid / new): 45.2% (floor 36.7%) n=124 / 55.6% (floor 46.8%) n=126 / 54.1% (floor 45.3%) n=122
+    for reference, follow 30m 41.7% (floor 36.8%, n=372) · follow 60m 46.0% (floor 41.0%, n=372)
+  by third (old / mid / new), FOLLOW to boundary: 39.6% n=101 / 55.4% n=112 / 44.9% n=107
+  median hold 235 min
+
+A side counts only if FOLLOW or FADE clears breakeven at the 95% floor and holds in every third.
+═══════════════════════════════════
