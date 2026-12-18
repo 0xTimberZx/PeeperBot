@@ -756,3 +756,47 @@ describe("VA_FADE_30M_SHADOW", () => {
     ]);
   });
 });
+
+describe("subscribers never see the lead", () => {
+  it("their copy of an alert and its result leave CORE out; yours keeps it", async () => {
+    const { vi } = await import("vitest");
+    const { mkdtempSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const { TelegramInbox } = await import("./fadeReplies.js");
+    const { SubscriberStore } = await import("./subscribers.js");
+    const { hideLeadFrom } = await import("./fadeWatch.js");
+    const dir = mkdtempSync(join(tmpdir(), "nolead-"));
+    const store = new SubscriberStore(join(dir, "subs.enc.json"), "key");
+    store.add("777", 0);
+    const sent: Record<string, unknown>[] = [];
+    let id = 50;
+    vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => {
+      sent.push(JSON.parse(init.body) as Record<string, unknown>);
+      return new Response(JSON.stringify({ ok: true, result: { message_id: id++ } }), { status: 200 });
+    });
+    try {
+      const s = { COREUSDT: candles([100, 100, 98, 96]), BTCUSDT: candles([100, 100, 99.5, 99]) };
+      const ch = new Capture();
+      const w = new FadeWatcher(
+        { lead: "COREUSDT", targets: ["BTCUSDT"], interval: "5m", params: P, maxLateSec: 120, wakeOffsetSec: 3, statePath: null, journalPath: join(dir, "j.jsonl"), outcomesPath: null, reviewsPath: null, backtestBlowoutRate: {}, backtest: { BTCUSDT: 0.56 }, breakeven: 0.526, shadowRules: [], shadowJournalPath: null, confidence: { window: 50, minSettled: 50, upAt: 0.55, downBelow: 0.526 }, sandwich: { enabled: false, dipPct: 0.002, withinMin: 15 }, sandwichesPath: null, confirm: null, nyOpenCaution: false },
+        new AlertDispatcher([ch]),
+        async (symbol) => s[symbol as keyof typeof s].slice(0, 3),
+        new TelegramInbox("TOKEN", "42", { attempts: 1, baseDelayMs: 0, sleep: async () => {} }),
+        null,
+        store
+      );
+      await w.tick(3 * BAR + 4000);
+      expect(ch.sent[0]!.reason).toContain("CORE"); // the owner's copy is unchanged
+      const theirs = String(sent.find((m) => m["chat_id"] === "777")!["text"]);
+      expect(theirs).toContain("BTC — bet UP");
+      expect(theirs).toContain("This setup bounced 56% of the time in testing");
+      expect(theirs).not.toMatch(/core/i);
+      // The safety net drops any line that still names it.
+      expect(hideLeadFrom("a\nCORE kept falling\nb", "COREUSDT")).toBe("a\nb");
+      expect(hideLeadFrom("score 5", "COREUSDT")).toBe("score 5");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

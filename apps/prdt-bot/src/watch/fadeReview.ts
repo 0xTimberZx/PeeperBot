@@ -90,12 +90,14 @@ export function formatReviewMessage(
     /** Share of backtest trades that were blowouts, for this target. */
     backtestBlowoutRate?: number;
     yourAnswer?: ReplyOutcome;
+    /** Leave out the line about the lead asset (for subscribers, who aren't told what it is). */
+    hideLead?: boolean;
   }
 ): string {
   const won = r.finalPct > 0;
   const sym = call.symbol.replace(/USDT$/, "");
   const lines = [`${RESULT_HEADLINE[r.grade]} · ${sym} ${call.bet} from ${hhmm(call.ts)} UTC`, ...reviewLines(r)];
-  const lead = leadLine(r, { lead: opts.lead, target: call.symbol, bet: call.bet, leadMovePct: opts.leadMovePct });
+  const lead = opts.hideLead === true ? null : leadLine(r, { lead: opts.lead, target: call.symbol, bet: call.bet, leadMovePct: opts.leadMovePct });
   if (lead !== null) lines.push(lead);
   if (r.grade === "blowout" && opts.backtestBlowoutRate !== undefined) {
     lines.push(`About 1 in ${Math.max(5, Math.round(1 / opts.backtestBlowoutRate / 5) * 5)} bets ends like this in testing. One is normal; several close together is a warning.`);
