@@ -1,0 +1,47 @@
+# DXY as a lead for BTC / ETH up-down bets · summary (2026-12-18)
+# Instrument: no DXY/USDX on OKX; Bybit blocked (HTTP 403 geo), KuCoin/Gate unreachable from this env.
+# PROXY: OKX spot USDT-EUR (= 1/EURUSD via the USDT peg; rises with the dollar, EUR ≈ 58% of DXY), --lead USDTEUR.
+# First proxy 5m bar 2023-11-16 09:15 UTC. Windows: recent 2025-06-26 → 2026-12-18 (--days 540),
+# older 2024-01-03 → 2025-06-26 (--days 540 --skip-days 540). Full detail: dxy-{leadlag,fade}-{btc,eth}-15to120m.txt
+#
+# leadlag (--invert-lead): proxy moved ≥ 0.10% over W → call the coin the OPPOSITE way for W.
+#   UP = proxy (dollar) fell → coin UP; DOWN = dollar rose → coin DOWN.
+# fade (--invert-lead --side both, own-move 0.15%, hold = W): UP = dollar up ≥ 0.10% AND coin down ≥ 0.15% → coin UP;
+#   DOWN = dollar down AND coin up → coin DOWN.
+# Breakeven 52.6% (1.9x payout). Bar: Wilson 95% floor > 52.6% in BOTH windows and in every third.
+#
+  Headline (move>=0.10%) per direction: recent | older   [win%/floor% n]
+  leadlag btc W 15: UP   48.6/45.6 n1093 | 50.5/48.1 n1655   DOWN 50.5/47.6 n1142 | 47.0/44.6 n1687
+  leadlag btc W 30: UP   49.2/46.6 n1414 | 51.3/49.1 n1894   DOWN 50.3/47.7 n1476 | 48.4/46.2 n1870
+  leadlag btc W 60: UP   50.3/47.7 n1506 | 50.7/48.4 n1794   DOWN 49.5/47.1 n1579 | 47.3/44.9 n1729
+  leadlag btc W120: UP   49.4/46.7 n1290 | 51.1/48.5 n1414   DOWN 52.4/49.8 n1415 | 48.3/45.6 n1353
+  leadlag eth W 15: UP   48.9/46.0 n1093 | 49.7/47.3 n1655   DOWN 50.1/47.2 n1142 | 47.9/45.5 n1687
+  leadlag eth W 30: UP   48.7/46.1 n1414 | 50.1/47.9 n1894   DOWN 49.0/46.4 n1476 | 49.7/47.5 n1870
+  leadlag eth W 60: UP   48.9/46.4 n1506 | 51.4/49.1 n1794   DOWN 49.4/46.9 n1579 | 48.2/45.8 n1729
+  leadlag eth W120: UP   51.0/48.3 n1290 | 52.3/49.7 n1414   DOWN 50.3/47.7 n1415 | 50.3/47.6 n1353
+  fade    btc W 15: UP   50.2/45.9 n520 | 54.3/50.6 n728   DOWN 52.4/47.9 n473 | 50.8/47.2 n742
+  fade    btc W 30: UP   50.5/47.0 n778 | 53.2/50.0 n947   DOWN 52.0/48.4 n748 | 48.2/45.1 n996
+  fade    btc W 60: UP   49.2/46.0 n931 | 53.4/50.4 n1026   DOWN 49.9/46.6 n886 | 50.3/47.3 n1079
+  fade    btc W120: UP   51.3/48.2 n978 | 51.9/48.6 n874   DOWN 50.5/47.1 n825 | 47.9/44.7 n948
+  fade    eth W 15: UP   51.8/47.8 n600 | 55.7/52.2 n823   DOWN 52.3/48.2 n556 | 53.6/50.1 n781
+  fade    eth W 30: UP   53.5/50.2 n846 | 51.1/48.0 n1026   DOWN 52.0/48.6 n813 | 51.9/48.9 n1067
+  fade    eth W 60: UP   53.1/50.0 n979 | 52.2/49.2 n1083   DOWN 53.8/50.6 n941 | 50.1/47.3 n1161
+  fade    eth W120: UP   50.1/47.0 n999 | 50.9/47.7 n915   DOWN 50.6/47.3 n884 | 47.0/44.0 n1006
+  
+
+Verdict: NOTHING clears 52.6% at the 95% floor in both windows. Across every test × target × window
+(15/30/60/120m) × lead-move (0.05/0.10/0.20%) × direction, no headline or per-direction slice has a floor
+above 52.6% in even ONE window. The best are fade ETH W=15 UP older (55.7%, floor 52.2%) and fade BTC W=120
+lead ≥ 0.05% UP (53.0% / 54.3%, floors 50.5% / 51.8%, with two of six thirds below 52.6% at the headline rate).
+The leadlag win rates (47–52%) sit around the coins' 49.5–51.6% up-drift (see each block's controls) and never
+clear breakeven: in this data a dollar-proxy move does not tell you where BTC/ETH settle next.
+
+Only cells with a floor > 52.6% anywhere are the post-hoc FX-weekend splits (Fri 21:00–Sun 21:00 UTC, spot FX
+shut, so the proxy moves on USDT/EUR crypto flow, not DXY), fade with lead ≥ 0.05%:
+  BTC W=30  recent 59.9% (floor 54.5%, n=317)   older 54.1% (floor 49.7%)            → fails older
+  BTC W=120 recent 58.2% (floor 52.8%, n=328)   older 58.3% (floor 53.9%, n=496)     → both windows, BUT
+            per direction floors 50.3–52.3% and four of six thirds have floors 42.7–48.8%   → fails the bar
+  ETH W=120 recent 59.2% (floor 54.1%, n=358)   older 53.6% (floor 49.5%)            → fails older
+  BTC W=15 lead ≥ 0.20% older 92.9% on n=14 (noise).
+These came out of ~100 slices checked, so a few are expected by chance. Treat them as a lead to retest
+on fresh data, not a signal.

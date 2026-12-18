@@ -1,0 +1,713 @@
+# DXY lead backtest · test: fade · target: ETHUSDT · windows W = 15, 30, 60, 120 minutes
+# Instrument: NO US Dollar Index (DXY/USDX) instrument exists on OKX (spot, swap or futures lists checked 2026-12-18);
+#   Bybit returned "CloudFront ... block access from your country" (HTTP 403) and KuCoin / Gate.io are not reachable
+#   from this environment (proxy: host not allowed), so their lists could not be checked. OKX has no EUR-USDT perp.
+# PROXY used: OKX spot USDT-EUR (euros per 1 USDT), fetched as --lead USDTEUR. It is 1/EURUSD (via the USDT peg), so it
+#   rises when the dollar strengthens: it moves the SAME way as DXY and is not flipped. EUR is ~58% of DXY: this is a
+#   proxy, not DXY. The "opposite way" relationship is tested with --invert-lead (call the coin against the lead).
+# Proxy data: first 5m bar 2023-11-16 09:15 UTC; trades 24/7 on OKX (no gaps: OKX prints flat zero-volume bars when idle).
+#   Tick 0.0001 ≈ 0.011%. Bars with no range (high = low): 34.9% in the recent window, 62.6% in the older window;
+#   zero-volume bars 13.7% / 38.4%. FX weekend (Fri 21:00–Sun 21:00 UTC) no-range bars 38.9% / 70.0% vs weekday 33.3% / 59.7%.
+#   Effect: a flat/stale lead never fires a signal (it is not a loss); signals come only from real moves. Weekend moves
+#   are USDT/EUR order flow with spot FX shut, so the extra section splits FX weekday vs weekend. Stale prints can turn
+#   a move into a delayed catch-up, which adds noise mostly to the older, thinner window. Targets (OKX BTC-USDT /
+#   ETH-USDT spot) rarely settle flat, and a flat settle still counts as a loss.
+# Min-move: the 0.0001 tick is ~0.011%, so ≥ 0.05% (~5 ticks) is the smallest move clearly above tick noise. Recent window: it is
+#   about the 90th pct of |15m| moves and the 72nd of |60m|. 0.10% is ~p97 at 15m / ~p88 at 60m, and 0.20% is ~p99 at
+#   15m / ~p95 at 120m. Headline = 0.10%, sweep = 0.05 / 0.10 / 0.20.
+# Windows: --days 540 (recent: end 2026-12-18 01:17:30 UTC) and --days 540 --skip-days 540 (older). Real period per run
+#   is in each block's "period" line. 1080+ days of proxy history exist (from 2023-11-16), so both full windows are used.
+# How it was run: each series was fetched ONCE with the repo's fetchHistory (FEED_SOURCE=okx), then each window was
+#   sliced like the CLI does (last 155520 bars with openTime <= end) and run through the repo's analyzeLeadLag/formatLeadLag
+#   or analyzeFade/formatFade with the CLI's flags, which saves ~30 full refetches. Checked against real CLI runs:
+#   `bot:leadlag ... --follow BTCUSDT --window 60 --skip-days 540` and `bot:fade ... --target ETHUSDT --window 30 --skip-days 540`
+#   gave line-for-line identical reports (41 / 47 lines) when the driver used the CLI's own end time. The "Per direction, by third" section at the end of each block is extra, built from the same
+#   events. Data: real OKX history-candles, nothing estimated. Breakeven 52.6% (1.9x payout).
+
+################################################################################
+# W=15m · recent window · CLI equivalent: FEED_SOURCE=okx npm run bot:fade -- --lead USDTEUR --target ETHUSDT --window 15 --hold 15 --lead-move 0.1 --own-move 0.15 --side both --invert-lead --sweep 0.05,0.1,0.2 --hold-sweep 15,30,60,120 --days 540
+
+═══════ Fade · USDTEUR confirms (inverted) → ETHUSDT ═══════
+USDTEUR moved the other way ≥ 0.10% and ETHUSDT moved ≥ 0.15% over 15m → bet against it on ETHUSDT for 15m (--invert-lead)
+period 2025-06-26 → 2026-12-18 (UTC) · 155520 aligned 5m bars · breakeven 52.6% · 2.1 trades/day
+
+The plan
+  all setups                         n= 1156  win  52.1%  (95% floor  49.2%)  avg   0.002%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2025-06-26)     n=  372  win  53.5%  (95% floor  48.4%)  avg  -0.015%  unproven
+  middle third (from 2025-12-23)     n=  585  win  51.8%  (95% floor  47.7%)  avg   0.008%  no edge
+  newest third (from 2026-06-21)     n=  199  win  50.3%  (95% floor  43.4%)  avg   0.018%  no edge
+
+Bet direction
+  UP   (after a joint dump)          n=  600  win  51.8%  (95% floor  47.8%)  avg   0.012%  no edge
+  DOWN (after a joint pump)          n=  556  win  52.3%  (95% floor  48.2%)  avg  -0.008%  no edge
+
+Session
+  Asia                               n=  200  win  48.5%  (95% floor  41.7%)  avg  -0.016%  no edge
+  London                             n=  334  win  50.3%  (95% floor  45.0%)  avg  -0.001%  no edge
+  NY                                 n=  622  win  54.2%  (95% floor  50.3%)  avg   0.009%  unproven
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=  365   31.6% of trades
+  scraped a win                      n=  237   20.5% of trades
+  narrow loss                        n=  134   11.6% of trades
+  was right, then gave it back       n=  200   17.3% of trades
+  loss                               n=  164   14.2% of trades
+  complete blowout                   n=   56    4.8% of trades
+
+Controls
+  ETHUSDT moved, USDTEUR did NOT confirm n=32111  win  53.4%  (95% floor  52.9%)  avg   0.003%  EDGE
+  ETHUSDT closes up over any 15m            49.9%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by USDTEUR move size (breakeven 52.6%)
+  ≥ 0.05%    53.9% (n=3955, floor 52.4%)
+  ≥ 0.1%     52.1% (n=1156, floor 49.2%)
+  ≥ 0.2%      49.2% (n=195, floor 42.3%)
+
+ETHUSDT by hold time
+  15m        52.1% (n=1156, floor 49.2%)
+  30m        52.2% (n=1001, floor 49.2%)
+  60m         53.2% (n=847, floor 49.9%)
+  120m        51.6% (n=692, floor 47.9%)
+
+Per bet direction, by third of the period and FX weekend (extra section; same events as above)
+  USDTEUR move ≥ 0.05%
+  USDTEUR up + ETHUSDT down → UP     n= 2027  win  54.3%  (95% floor  52.1%)  unproven
+     oldest third (from 2025-06-26)  n=  627  win  52.6%  (95% floor  48.7%)  no edge
+     middle third (from 2025-12-23)  n=  913  win  57.0%  (95% floor  53.7%)  EDGE
+     newest third (from 2026-06-21)  n=  487  win  51.5%  (95% floor  47.1%)  no edge
+  USDTEUR down + ETHUSDT up → DOWN   n= 1928  win  53.5%  (95% floor  51.3%)  unproven
+     oldest third (from 2025-06-26)  n=  580  win  54.7%  (95% floor  50.6%)  unproven
+     middle third (from 2025-12-23)  n=  888  win  54.1%  (95% floor  50.8%)  unproven
+     newest third (from 2026-06-21)  n=  460  win  51.1%  (95% floor  46.5%)  no edge
+    both · FX weekday                n= 3637  win  54.2%  (95% floor  52.6%)  unproven
+    both · FX weekend (Fri21–Sun21 UTC) n=  318  win  50.6%  (95% floor  45.2%)  no edge
+  USDTEUR move ≥ 0.1%
+  USDTEUR up + ETHUSDT down → UP     n=  600  win  51.8%  (95% floor  47.8%)  no edge
+     oldest third (from 2025-06-26)  n=  195  win  52.8%  (95% floor  45.8%)  unproven
+     middle third (from 2025-12-23)  n=  301  win  52.2%  (95% floor  46.5%)  no edge
+     newest third (from 2026-06-21)  n=  104  win  49.0%  (95% floor  39.6%)  no edge
+  USDTEUR down + ETHUSDT up → DOWN   n=  556  win  52.3%  (95% floor  48.2%)  no edge
+     oldest third (from 2025-06-26)  n=  177  win  54.2%  (95% floor  46.9%)  unproven
+     middle third (from 2025-12-23)  n=  284  win  51.4%  (95% floor  45.6%)  no edge
+     newest third (from 2026-06-21)  n=   95  win  51.6%  (95% floor  41.7%)  no edge
+    both · FX weekday                n= 1079  win  52.1%  (95% floor  49.1%)  no edge
+    both · FX weekend (Fri21–Sun21 UTC) n=   77  win  51.9%  (95% floor  41.0%)  no edge
+  USDTEUR move ≥ 0.2%
+  USDTEUR up + ETHUSDT down → UP     n=  103  win  50.5%  (95% floor  41.0%)  no edge
+     oldest third (from 2025-06-26)  n=   39  win  43.6%  (95% floor  29.3%)  no edge
+     middle third (from 2025-12-23)  n=   48  win  60.4%  (95% floor  46.3%)  unproven
+     newest third (from 2026-06-21)  n=   16  win  37.5%  (95% floor  18.5%)  no edge
+  USDTEUR down + ETHUSDT up → DOWN   n=   92  win  47.8%  (95% floor  37.9%)  no edge
+     oldest third (from 2025-06-26)  n=   36  win  52.8%  (95% floor  37.0%)  unproven
+     middle third (from 2025-12-23)  n=   43  win  39.5%  (95% floor  26.4%)  no edge
+     newest third (from 2026-06-21)  n=   13  win  61.5%  (95% floor  35.5%)  unproven
+    both · FX weekday                n=  179  win  50.3%  (95% floor  43.0%)  no edge
+    both · FX weekend (Fri21–Sun21 UTC) n=   16  win  37.5%  (95% floor  18.5%)  no edge
+
+################################################################################
+# W=15m · older window · CLI equivalent: FEED_SOURCE=okx npm run bot:fade -- --lead USDTEUR --target ETHUSDT --window 15 --hold 15 --lead-move 0.1 --own-move 0.15 --side both --invert-lead --sweep 0.05,0.1,0.2 --hold-sweep 15,30,60,120 --days 540 --skip-days 540
+
+═══════ Fade · USDTEUR confirms (inverted) → ETHUSDT ═══════
+USDTEUR moved the other way ≥ 0.10% and ETHUSDT moved ≥ 0.15% over 15m → bet against it on ETHUSDT for 15m (--invert-lead)
+period 2024-01-03 → 2025-06-26 (UTC) · 155520 aligned 5m bars · breakeven 52.6% · 3.0 trades/day
+
+The plan
+  all setups                         n= 1604  win  54.7%  (95% floor  52.2%)  avg   0.016%  unproven
+
+Does it hold in every third of the period?
+  oldest third (from 2024-01-03)     n=  310  win  52.3%  (95% floor  46.7%)  avg  -0.017%  no edge
+  middle third (from 2024-07-01)     n=  376  win  58.8%  (95% floor  53.7%)  avg   0.026%  EDGE
+  newest third (from 2024-12-28)     n=  918  win  53.8%  (95% floor  50.6%)  avg   0.024%  unproven
+
+Bet direction
+  UP   (after a joint dump)          n=  823  win  55.7%  (95% floor  52.2%)  avg   0.014%  unproven
+  DOWN (after a joint pump)          n=  781  win  53.6%  (95% floor  50.1%)  avg   0.019%  unproven
+
+Session
+  Asia                               n=  292  win  54.5%  (95% floor  48.7%)  avg  -0.036%  unproven
+  London                             n=  456  win  56.1%  (95% floor  51.6%)  avg   0.043%  unproven
+  NY                                 n=  856  win  54.0%  (95% floor  50.6%)  avg   0.020%  unproven
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=  524   32.7% of trades
+  scraped a win                      n=  353   22.0% of trades
+  narrow loss                        n=  190   11.8% of trades
+  was right, then gave it back       n=  216   13.5% of trades
+  loss                               n=  239   14.9% of trades
+  complete blowout                   n=   82    5.1% of trades
+
+Controls
+  ETHUSDT moved, USDTEUR did NOT confirm n=35466  win  52.5%  (95% floor  51.9%)  avg  -0.003%  no edge
+  ETHUSDT closes up over any 15m            50.3%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by USDTEUR move size (breakeven 52.6%)
+  ≥ 0.05%    52.3% (n=5106, floor 50.9%)
+  ≥ 0.1%     54.7% (n=1604, floor 52.2%)
+  ≥ 0.2%      55.1% (n=374, floor 50.0%)
+
+ETHUSDT by hold time
+  15m        54.7% (n=1604, floor 52.2%)
+  30m        53.2% (n=1391, floor 50.6%)
+  60m        52.8% (n=1155, floor 49.9%)
+  120m        51.8% (n=932, floor 48.6%)
+
+Per bet direction, by third of the period and FX weekend (extra section; same events as above)
+  USDTEUR move ≥ 0.05%
+  USDTEUR up + ETHUSDT down → UP     n= 2556  win  52.1%  (95% floor  50.1%)  no edge
+     oldest third (from 2024-01-03)  n=  364  win  53.3%  (95% floor  48.2%)  unproven
+     middle third (from 2024-07-01)  n=  745  win  53.7%  (95% floor  50.1%)  unproven
+     newest third (from 2024-12-28)  n= 1447  win  50.9%  (95% floor  48.4%)  no edge
+  USDTEUR down + ETHUSDT up → DOWN   n= 2550  win  52.5%  (95% floor  50.6%)  no edge
+     oldest third (from 2024-01-03)  n=  372  win  48.4%  (95% floor  43.4%)  no edge
+     middle third (from 2024-07-01)  n=  711  win  52.5%  (95% floor  48.8%)  no edge
+     newest third (from 2024-12-28)  n= 1467  win  53.6%  (95% floor  51.1%)  unproven
+    both · FX weekday                n= 4595  win  52.3%  (95% floor  50.9%)  no edge
+    both · FX weekend (Fri21–Sun21 UTC) n=  511  win  52.3%  (95% floor  47.9%)  no edge
+  USDTEUR move ≥ 0.1%
+  USDTEUR up + ETHUSDT down → UP     n=  823  win  55.7%  (95% floor  52.2%)  unproven
+     oldest third (from 2024-01-03)  n=  153  win  56.9%  (95% floor  48.9%)  unproven
+     middle third (from 2024-07-01)  n=  197  win  60.4%  (95% floor  53.4%)  EDGE
+     newest third (from 2024-12-28)  n=  473  win  53.3%  (95% floor  48.8%)  unproven
+  USDTEUR down + ETHUSDT up → DOWN   n=  781  win  53.6%  (95% floor  50.1%)  unproven
+     oldest third (from 2024-01-03)  n=  157  win  47.8%  (95% floor  40.1%)  no edge
+     middle third (from 2024-07-01)  n=  179  win  57.0%  (95% floor  49.7%)  unproven
+     newest third (from 2024-12-28)  n=  445  win  54.4%  (95% floor  49.7%)  unproven
+    both · FX weekday                n= 1523  win  54.9%  (95% floor  52.4%)  unproven
+    both · FX weekend (Fri21–Sun21 UTC) n=   81  win  50.6%  (95% floor  40.0%)  no edge
+  USDTEUR move ≥ 0.2%
+  USDTEUR up + ETHUSDT down → UP     n=  199  win  57.3%  (95% floor  50.3%)  unproven
+     oldest third (from 2024-01-03)  n=   62  win  56.5%  (95% floor  44.1%)  unproven
+     middle third (from 2024-07-01)  n=   48  win  60.4%  (95% floor  46.3%)  unproven
+     newest third (from 2024-12-28)  n=   89  win  56.2%  (95% floor  45.8%)  unproven
+  USDTEUR down + ETHUSDT up → DOWN   n=  175  win  52.6%  (95% floor  45.2%)  no edge
+     oldest third (from 2024-01-03)  n=   57  win  47.4%  (95% floor  35.0%)  no edge
+     middle third (from 2024-07-01)  n=   38  win  50.0%  (95% floor  34.8%)  no edge
+     newest third (from 2024-12-28)  n=   80  win  57.5%  (95% floor  46.6%)  unproven
+    both · FX weekday                n=  354  win  55.1%  (95% floor  49.9%)  unproven
+    both · FX weekend (Fri21–Sun21 UTC) n=   20  win  55.0%  (95% floor  34.2%)  unproven
+
+################################################################################
+# W=30m · recent window · CLI equivalent: FEED_SOURCE=okx npm run bot:fade -- --lead USDTEUR --target ETHUSDT --window 30 --hold 30 --lead-move 0.1 --own-move 0.15 --side both --invert-lead --sweep 0.05,0.1,0.2 --hold-sweep 15,30,60,120 --days 540
+
+═══════ Fade · USDTEUR confirms (inverted) → ETHUSDT ═══════
+USDTEUR moved the other way ≥ 0.10% and ETHUSDT moved ≥ 0.15% over 30m → bet against it on ETHUSDT for 30m (--invert-lead)
+period 2025-06-26 → 2026-12-18 (UTC) · 155520 aligned 5m bars · breakeven 52.6% · 3.1 trades/day
+
+The plan
+  all setups                         n= 1659  win  52.8%  (95% floor  50.4%)  avg   0.010%  unproven
+
+Does it hold in every third of the period?
+  oldest third (from 2025-06-26)     n=  537  win  55.1%  (95% floor  50.9%)  avg   0.044%  unproven
+  middle third (from 2025-12-23)     n=  775  win  52.4%  (95% floor  48.9%)  avg  -0.001%  no edge
+  newest third (from 2026-06-21)     n=  347  win  50.1%  (95% floor  44.9%)  avg  -0.018%  no edge
+
+Bet direction
+  UP   (after a joint dump)          n=  846  win  53.5%  (95% floor  50.2%)  avg   0.013%  unproven
+  DOWN (after a joint pump)          n=  813  win  52.0%  (95% floor  48.6%)  avg   0.007%  no edge
+
+Session
+  Asia                               n=  290  win  47.9%  (95% floor  42.2%)  avg  -0.026%  no edge
+  London                             n=  502  win  53.2%  (95% floor  48.8%)  avg   0.011%  unproven
+  NY                                 n=  867  win  54.2%  (95% floor  50.9%)  avg   0.022%  unproven
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=  524   31.6% of trades
+  scraped a win                      n=  352   21.2% of trades
+  narrow loss                        n=  224   13.5% of trades
+  was right, then gave it back       n=  241   14.5% of trades
+  loss                               n=  215   13.0% of trades
+  complete blowout                   n=  103    6.2% of trades
+
+Controls
+  ETHUSDT moved, USDTEUR did NOT confirm n=20609  win  53.0%  (95% floor  52.4%)  avg   0.001%  unproven
+  ETHUSDT closes up over any 30m            50.2%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by USDTEUR move size (breakeven 52.6%)
+  ≥ 0.05%    52.2% (n=4630, floor 50.7%)
+  ≥ 0.1%     52.8% (n=1659, floor 50.4%)
+  ≥ 0.2%      53.8% (n=325, floor 48.4%)
+
+ETHUSDT by hold time
+  15m        53.5% (n=2207, floor 51.4%)
+  30m        52.8% (n=1659, floor 50.4%)
+  60m        53.4% (n=1359, floor 50.8%)
+  120m       51.0% (n=1065, floor 48.0%)
+
+Per bet direction, by third of the period and FX weekend (extra section; same events as above)
+  USDTEUR move ≥ 0.05%
+  USDTEUR up + ETHUSDT down → UP     n= 2392  win  51.4%  (95% floor  49.4%)  no edge
+     oldest third (from 2025-06-26)  n=  748  win  51.5%  (95% floor  47.9%)  no edge
+     middle third (from 2025-12-23)  n=  999  win  52.1%  (95% floor  49.0%)  no edge
+     newest third (from 2026-06-21)  n=  645  win  50.2%  (95% floor  46.4%)  no edge
+  USDTEUR down + ETHUSDT up → DOWN   n= 2238  win  53.0%  (95% floor  50.9%)  unproven
+     oldest third (from 2025-06-26)  n=  725  win  52.8%  (95% floor  49.2%)  unproven
+     middle third (from 2025-12-23)  n=  930  win  54.0%  (95% floor  50.8%)  unproven
+     newest third (from 2026-06-21)  n=  583  win  51.6%  (95% floor  47.6%)  no edge
+    both · FX weekday                n= 4228  win  52.0%  (95% floor  50.5%)  no edge
+    both · FX weekend (Fri21–Sun21 UTC) n=  402  win  53.5%  (95% floor  48.6%)  unproven
+  USDTEUR move ≥ 0.1%
+  USDTEUR up + ETHUSDT down → UP     n=  846  win  53.5%  (95% floor  50.2%)  unproven
+     oldest third (from 2025-06-26)  n=  268  win  57.8%  (95% floor  51.9%)  unproven
+     middle third (from 2025-12-23)  n=  401  win  51.9%  (95% floor  47.0%)  no edge
+     newest third (from 2026-06-21)  n=  177  win  50.8%  (95% floor  43.5%)  no edge
+  USDTEUR down + ETHUSDT up → DOWN   n=  813  win  52.0%  (95% floor  48.6%)  no edge
+     oldest third (from 2025-06-26)  n=  269  win  52.4%  (95% floor  46.5%)  no edge
+     middle third (from 2025-12-23)  n=  374  win  52.9%  (95% floor  47.9%)  unproven
+     newest third (from 2026-06-21)  n=  170  win  49.4%  (95% floor  42.0%)  no edge
+    both · FX weekday                n= 1563  win  53.2%  (95% floor  50.7%)  unproven
+    both · FX weekend (Fri21–Sun21 UTC) n=   96  win  46.9%  (95% floor  37.2%)  no edge
+  USDTEUR move ≥ 0.2%
+  USDTEUR up + ETHUSDT down → UP     n=  154  win  51.9%  (95% floor  44.1%)  no edge
+     oldest third (from 2025-06-26)  n=   56  win  46.4%  (95% floor  34.0%)  no edge
+     middle third (from 2025-12-23)  n=   73  win  56.2%  (95% floor  44.8%)  unproven
+     newest third (from 2026-06-21)  n=   25  win  52.0%  (95% floor  33.5%)  no edge
+  USDTEUR down + ETHUSDT up → DOWN   n=  171  win  55.6%  (95% floor  48.1%)  unproven
+     oldest third (from 2025-06-26)  n=   64  win  62.5%  (95% floor  50.3%)  unproven
+     middle third (from 2025-12-23)  n=   85  win  50.6%  (95% floor  40.2%)  no edge
+     newest third (from 2026-06-21)  n=   22  win  54.5%  (95% floor  34.7%)  unproven
+    both · FX weekday                n=  299  win  53.8%  (95% floor  48.2%)  unproven
+    both · FX weekend (Fri21–Sun21 UTC) n=   26  win  53.8%  (95% floor  35.5%)  unproven
+
+################################################################################
+# W=30m · older window · CLI equivalent: FEED_SOURCE=okx npm run bot:fade -- --lead USDTEUR --target ETHUSDT --window 30 --hold 30 --lead-move 0.1 --own-move 0.15 --side both --invert-lead --sweep 0.05,0.1,0.2 --hold-sweep 15,30,60,120 --days 540 --skip-days 540
+
+═══════ Fade · USDTEUR confirms (inverted) → ETHUSDT ═══════
+USDTEUR moved the other way ≥ 0.10% and ETHUSDT moved ≥ 0.15% over 30m → bet against it on ETHUSDT for 30m (--invert-lead)
+period 2024-01-03 → 2025-06-26 (UTC) · 155520 aligned 5m bars · breakeven 52.6% · 3.9 trades/day
+
+The plan
+  all setups                         n= 2093  win  51.5%  (95% floor  49.4%)  avg  -0.009%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2024-01-03)     n=  416  win  49.0%  (95% floor  44.3%)  avg  -0.047%  no edge
+  middle third (from 2024-07-01)     n=  553  win  53.3%  (95% floor  49.2%)  avg   0.028%  unproven
+  newest third (from 2024-12-28)     n= 1124  win  51.5%  (95% floor  48.6%)  avg  -0.013%  no edge
+
+Bet direction
+  UP   (after a joint dump)          n= 1026  win  51.1%  (95% floor  48.0%)  avg  -0.017%  no edge
+  DOWN (after a joint pump)          n= 1067  win  51.9%  (95% floor  48.9%)  avg  -0.001%  no edge
+
+Session
+  Asia                               n=  417  win  48.7%  (95% floor  43.9%)  avg  -0.032%  no edge
+  London                             n=  617  win  53.6%  (95% floor  49.7%)  avg   0.010%  unproven
+  NY                                 n= 1059  win  51.4%  (95% floor  48.4%)  avg  -0.011%  no edge
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=  621   29.7% of trades
+  scraped a win                      n=  457   21.8% of trades
+  narrow loss                        n=  311   14.9% of trades
+  was right, then gave it back       n=  285   13.6% of trades
+  loss                               n=  299   14.3% of trades
+  complete blowout                   n=  120    5.7% of trades
+
+Controls
+  ETHUSDT moved, USDTEUR did NOT confirm n=21785  win  52.3%  (95% floor  51.7%)  avg   0.001%  no edge
+  ETHUSDT closes up over any 30m            50.8%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by USDTEUR move size (breakeven 52.6%)
+  ≥ 0.05%    51.6% (n=5301, floor 50.2%)
+  ≥ 0.1%     51.5% (n=2093, floor 49.4%)
+  ≥ 0.2%      51.9% (n=520, floor 47.6%)
+
+ETHUSDT by hold time
+  15m        52.2% (n=2755, floor 50.4%)
+  30m        51.5% (n=2093, floor 49.4%)
+  60m        51.6% (n=1693, floor 49.2%)
+  120m       49.9% (n=1287, floor 47.2%)
+
+Per bet direction, by third of the period and FX weekend (extra section; same events as above)
+  USDTEUR move ≥ 0.05%
+  USDTEUR up + ETHUSDT down → UP     n= 2600  win  50.5%  (95% floor  48.5%)  no edge
+     oldest third (from 2024-01-03)  n=  490  win  47.1%  (95% floor  42.8%)  no edge
+     middle third (from 2024-07-01)  n=  780  win  52.7%  (95% floor  49.2%)  unproven
+     newest third (from 2024-12-28)  n= 1330  win  50.4%  (95% floor  47.7%)  no edge
+  USDTEUR down + ETHUSDT up → DOWN   n= 2701  win  52.7%  (95% floor  50.8%)  unproven
+     oldest third (from 2024-01-03)  n=  485  win  51.8%  (95% floor  47.3%)  no edge
+     middle third (from 2024-07-01)  n=  793  win  52.3%  (95% floor  48.9%)  no edge
+     newest third (from 2024-12-28)  n= 1423  win  53.2%  (95% floor  50.6%)  unproven
+    both · FX weekday                n= 4662  win  51.3%  (95% floor  49.9%)  no edge
+    both · FX weekend (Fri21–Sun21 UTC) n=  639  win  53.5%  (95% floor  49.6%)  unproven
+  USDTEUR move ≥ 0.1%
+  USDTEUR up + ETHUSDT down → UP     n= 1026  win  51.1%  (95% floor  48.0%)  no edge
+     oldest third (from 2024-01-03)  n=  213  win  48.8%  (95% floor  42.2%)  no edge
+     middle third (from 2024-07-01)  n=  284  win  56.0%  (95% floor  50.2%)  unproven
+     newest third (from 2024-12-28)  n=  529  win  49.3%  (95% floor  45.1%)  no edge
+  USDTEUR down + ETHUSDT up → DOWN   n= 1067  win  51.9%  (95% floor  48.9%)  no edge
+     oldest third (from 2024-01-03)  n=  203  win  49.3%  (95% floor  42.5%)  no edge
+     middle third (from 2024-07-01)  n=  269  win  50.6%  (95% floor  44.6%)  no edge
+     newest third (from 2024-12-28)  n=  595  win  53.4%  (95% floor  49.4%)  unproven
+    both · FX weekday                n= 1970  win  51.3%  (95% floor  49.1%)  no edge
+    both · FX weekend (Fri21–Sun21 UTC) n=  123  win  55.3%  (95% floor  46.5%)  unproven
+  USDTEUR move ≥ 0.2%
+  USDTEUR up + ETHUSDT down → UP     n=  265  win  49.8%  (95% floor  43.8%)  no edge
+     oldest third (from 2024-01-03)  n=   78  win  52.6%  (95% floor  41.6%)  no edge
+     middle third (from 2024-07-01)  n=   62  win  48.4%  (95% floor  36.4%)  no edge
+     newest third (from 2024-12-28)  n=  125  win  48.8%  (95% floor  40.2%)  no edge
+  USDTEUR down + ETHUSDT up → DOWN   n=  255  win  54.1%  (95% floor  48.0%)  unproven
+     oldest third (from 2024-01-03)  n=   71  win  57.7%  (95% floor  46.2%)  unproven
+     middle third (from 2024-07-01)  n=   57  win  50.9%  (95% floor  38.3%)  no edge
+     newest third (from 2024-12-28)  n=  127  win  53.5%  (95% floor  44.9%)  unproven
+    both · FX weekday                n=  492  win  51.2%  (95% floor  46.8%)  no edge
+    both · FX weekend (Fri21–Sun21 UTC) n=   28  win  64.3%  (95% floor  45.8%)  unproven
+
+################################################################################
+# W=60m · recent window · CLI equivalent: FEED_SOURCE=okx npm run bot:fade -- --lead USDTEUR --target ETHUSDT --window 60 --hold 60 --lead-move 0.1 --own-move 0.15 --side both --invert-lead --sweep 0.05,0.1,0.2 --hold-sweep 15,30,60,120 --days 540
+
+═══════ Fade · USDTEUR confirms (inverted) → ETHUSDT ═══════
+USDTEUR moved the other way ≥ 0.10% and ETHUSDT moved ≥ 0.15% over 60m → bet against it on ETHUSDT for 60m (--invert-lead)
+period 2025-06-26 → 2026-12-18 (UTC) · 155520 aligned 5m bars · breakeven 52.6% · 3.6 trades/day
+
+The plan
+  all setups                         n= 1920  win  53.4%  (95% floor  51.2%)  avg  -0.017%  unproven
+
+Does it hold in every third of the period?
+  oldest third (from 2025-06-26)     n=  641  win  56.2%  (95% floor  52.3%)  avg   0.036%  unproven
+  middle third (from 2025-12-23)     n=  800  win  53.4%  (95% floor  49.9%)  avg  -0.019%  unproven
+  newest third (from 2026-06-21)     n=  479  win  49.9%  (95% floor  45.4%)  avg  -0.084%  no edge
+
+Bet direction
+  UP   (after a joint dump)          n=  979  win  53.1%  (95% floor  50.0%)  avg  -0.013%  unproven
+  DOWN (after a joint pump)          n=  941  win  53.8%  (95% floor  50.6%)  avg  -0.021%  unproven
+
+Session
+  Asia                               n=  375  win  53.6%  (95% floor  48.5%)  avg  -0.008%  unproven
+  London                             n=  602  win  52.3%  (95% floor  48.3%)  avg  -0.025%  no edge
+  NY                                 n=  943  win  54.1%  (95% floor  50.9%)  avg  -0.015%  unproven
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=  562   29.3% of trades
+  scraped a win                      n=  464   24.2% of trades
+  narrow loss                        n=  237   12.3% of trades
+  was right, then gave it back       n=  287   14.9% of trades
+  loss                               n=  277   14.4% of trades
+  complete blowout                   n=   93    4.8% of trades
+
+Controls
+  ETHUSDT moved, USDTEUR did NOT confirm n=11595  win  52.2%  (95% floor  51.3%)  avg  -0.009%  no edge
+  ETHUSDT closes up over any 60m            50.4%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by USDTEUR move size (breakeven 52.6%)
+  ≥ 0.05%    52.3% (n=4198, floor 50.8%)
+  ≥ 0.1%     53.4% (n=1920, floor 51.2%)
+  ≥ 0.2%      56.2% (n=482, floor 51.8%)
+
+ETHUSDT by hold time
+  15m        52.9% (n=3880, floor 51.3%)
+  30m        52.4% (n=2648, floor 50.5%)
+  60m        53.4% (n=1920, floor 51.2%)
+  120m       51.0% (n=1453, floor 48.4%)
+
+Per bet direction, by third of the period and FX weekend (extra section; same events as above)
+  USDTEUR move ≥ 0.05%
+  USDTEUR up + ETHUSDT down → UP     n= 2137  win  53.1%  (95% floor  50.9%)  unproven
+     oldest third (from 2025-06-26)  n=  667  win  53.2%  (95% floor  49.4%)  unproven
+     middle third (from 2025-12-23)  n=  822  win  53.2%  (95% floor  49.7%)  unproven
+     newest third (from 2026-06-21)  n=  648  win  52.8%  (95% floor  48.9%)  unproven
+  USDTEUR down + ETHUSDT up → DOWN   n= 2061  win  51.5%  (95% floor  49.3%)  no edge
+     oldest third (from 2025-06-26)  n=  706  win  51.4%  (95% floor  47.7%)  no edge
+     middle third (from 2025-12-23)  n=  809  win  51.3%  (95% floor  47.9%)  no edge
+     newest third (from 2026-06-21)  n=  546  win  51.8%  (95% floor  47.6%)  no edge
+    both · FX weekday                n= 3785  win  51.8%  (95% floor  50.2%)  no edge
+    both · FX weekend (Fri21–Sun21 UTC) n=  413  win  56.4%  (95% floor  51.6%)  unproven
+  USDTEUR move ≥ 0.1%
+  USDTEUR up + ETHUSDT down → UP     n=  979  win  53.1%  (95% floor  50.0%)  unproven
+     oldest third (from 2025-06-26)  n=  318  win  56.0%  (95% floor  50.5%)  unproven
+     middle third (from 2025-12-23)  n=  401  win  53.1%  (95% floor  48.2%)  unproven
+     newest third (from 2026-06-21)  n=  260  win  49.6%  (95% floor  43.6%)  no edge
+  USDTEUR down + ETHUSDT up → DOWN   n=  941  win  53.8%  (95% floor  50.6%)  unproven
+     oldest third (from 2025-06-26)  n=  323  win  56.3%  (95% floor  50.9%)  unproven
+     middle third (from 2025-12-23)  n=  399  win  53.6%  (95% floor  48.7%)  unproven
+     newest third (from 2026-06-21)  n=  219  win  50.2%  (95% floor  43.7%)  no edge
+    both · FX weekday                n= 1807  win  53.1%  (95% floor  50.8%)  unproven
+    both · FX weekend (Fri21–Sun21 UTC) n=  113  win  58.4%  (95% floor  49.2%)  unproven
+  USDTEUR move ≥ 0.2%
+  USDTEUR up + ETHUSDT down → UP     n=  248  win  55.6%  (95% floor  49.4%)  unproven
+     oldest third (from 2025-06-26)  n=   77  win  58.4%  (95% floor  47.3%)  unproven
+     middle third (from 2025-12-23)  n=  121  win  55.4%  (95% floor  46.5%)  unproven
+     newest third (from 2026-06-21)  n=   50  win  52.0%  (95% floor  38.5%)  no edge
+  USDTEUR down + ETHUSDT up → DOWN   n=  234  win  56.8%  (95% floor  50.4%)  unproven
+     oldest third (from 2025-06-26)  n=   86  win  57.0%  (95% floor  46.4%)  unproven
+     middle third (from 2025-12-23)  n=  112  win  59.8%  (95% floor  50.6%)  unproven
+     newest third (from 2026-06-21)  n=   36  win  47.2%  (95% floor  32.0%)  no edge
+    both · FX weekday                n=  453  win  55.6%  (95% floor  51.0%)  unproven
+    both · FX weekend (Fri21–Sun21 UTC) n=   29  win  65.5%  (95% floor  47.3%)  unproven
+
+################################################################################
+# W=60m · older window · CLI equivalent: FEED_SOURCE=okx npm run bot:fade -- --lead USDTEUR --target ETHUSDT --window 60 --hold 60 --lead-move 0.1 --own-move 0.15 --side both --invert-lead --sweep 0.05,0.1,0.2 --hold-sweep 15,30,60,120 --days 540 --skip-days 540
+
+═══════ Fade · USDTEUR confirms (inverted) → ETHUSDT ═══════
+USDTEUR moved the other way ≥ 0.10% and ETHUSDT moved ≥ 0.15% over 60m → bet against it on ETHUSDT for 60m (--invert-lead)
+period 2024-01-03 → 2025-06-26 (UTC) · 155520 aligned 5m bars · breakeven 52.6% · 4.2 trades/day
+
+The plan
+  all setups                         n= 2244  win  51.1%  (95% floor  49.0%)  avg  -0.001%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2024-01-03)     n=  504  win  50.0%  (95% floor  45.7%)  avg  -0.040%  no edge
+  middle third (from 2024-07-01)     n=  609  win  51.6%  (95% floor  47.6%)  avg   0.004%  no edge
+  newest third (from 2024-12-28)     n= 1131  win  51.4%  (95% floor  48.5%)  avg   0.013%  no edge
+
+Bet direction
+  UP   (after a joint dump)          n= 1083  win  52.2%  (95% floor  49.2%)  avg  -0.011%  no edge
+  DOWN (after a joint pump)          n= 1161  win  50.1%  (95% floor  47.3%)  avg   0.008%  no edge
+
+Session
+  Asia                               n=  505  win  51.3%  (95% floor  46.9%)  avg  -0.017%  no edge
+  London                             n=  681  win  51.5%  (95% floor  47.8%)  avg   0.022%  no edge
+  NY                                 n= 1058  win  50.8%  (95% floor  47.7%)  avg  -0.009%  no edge
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=  648   28.9% of trades
+  scraped a win                      n=  499   22.2% of trades
+  narrow loss                        n=  315   14.0% of trades
+  was right, then gave it back       n=  330   14.7% of trades
+  loss                               n=  329   14.7% of trades
+  complete blowout                   n=  123    5.5% of trades
+
+Controls
+  ETHUSDT moved, USDTEUR did NOT confirm n=11874  win  51.6%  (95% floor  50.7%)  avg  -0.004%  no edge
+  ETHUSDT closes up over any 60m            51.1%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by USDTEUR move size (breakeven 52.6%)
+  ≥ 0.05%    51.5% (n=4534, floor 50.0%)
+  ≥ 0.1%     51.1% (n=2244, floor 49.0%)
+  ≥ 0.2%      51.2% (n=719, floor 47.5%)
+
+ETHUSDT by hold time
+  15m        52.6% (n=4503, floor 51.1%)
+  30m        54.3% (n=3097, floor 52.5%)
+  60m        51.1% (n=2244, floor 49.0%)
+  120m       48.7% (n=1679, floor 46.3%)
+
+Per bet direction, by third of the period and FX weekend (extra section; same events as above)
+  USDTEUR move ≥ 0.05%
+  USDTEUR up + ETHUSDT down → UP     n= 2208  win  51.6%  (95% floor  49.5%)  no edge
+     oldest third (from 2024-01-03)  n=  509  win  51.9%  (95% floor  47.5%)  no edge
+     middle third (from 2024-07-01)  n=  689  win  51.5%  (95% floor  47.8%)  no edge
+     newest third (from 2024-12-28)  n= 1010  win  51.5%  (95% floor  48.4%)  no edge
+  USDTEUR down + ETHUSDT up → DOWN   n= 2326  win  51.4%  (95% floor  49.3%)  no edge
+     oldest third (from 2024-01-03)  n=  519  win  54.1%  (95% floor  49.8%)  unproven
+     middle third (from 2024-07-01)  n=  710  win  51.3%  (95% floor  47.6%)  no edge
+     newest third (from 2024-12-28)  n= 1097  win  50.1%  (95% floor  47.2%)  no edge
+    both · FX weekday                n= 3888  win  51.5%  (95% floor  50.0%)  no edge
+    both · FX weekend (Fri21–Sun21 UTC) n=  646  win  51.1%  (95% floor  47.2%)  no edge
+  USDTEUR move ≥ 0.1%
+  USDTEUR up + ETHUSDT down → UP     n= 1083  win  52.2%  (95% floor  49.2%)  no edge
+     oldest third (from 2024-01-03)  n=  245  win  49.0%  (95% floor  42.8%)  no edge
+     middle third (from 2024-07-01)  n=  315  win  51.4%  (95% floor  45.9%)  no edge
+     newest third (from 2024-12-28)  n=  523  win  54.1%  (95% floor  49.8%)  unproven
+  USDTEUR down + ETHUSDT up → DOWN   n= 1161  win  50.1%  (95% floor  47.3%)  no edge
+     oldest third (from 2024-01-03)  n=  259  win  51.0%  (95% floor  44.9%)  no edge
+     middle third (from 2024-07-01)  n=  294  win  51.7%  (95% floor  46.0%)  no edge
+     newest third (from 2024-12-28)  n=  608  win  49.0%  (95% floor  45.1%)  no edge
+    both · FX weekday                n= 2076  win  50.9%  (95% floor  48.7%)  no edge
+    both · FX weekend (Fri21–Sun21 UTC) n=  168  win  54.2%  (95% floor  46.6%)  unproven
+  USDTEUR move ≥ 0.2%
+  USDTEUR up + ETHUSDT down → UP     n=  343  win  54.8%  (95% floor  49.5%)  unproven
+     oldest third (from 2024-01-03)  n=   92  win  52.2%  (95% floor  42.1%)  no edge
+     middle third (from 2024-07-01)  n=   79  win  49.4%  (95% floor  38.6%)  no edge
+     newest third (from 2024-12-28)  n=  172  win  58.7%  (95% floor  51.3%)  unproven
+  USDTEUR down + ETHUSDT up → DOWN   n=  376  win  47.9%  (95% floor  42.9%)  no edge
+     oldest third (from 2024-01-03)  n=   89  win  50.6%  (95% floor  40.4%)  no edge
+     middle third (from 2024-07-01)  n=   82  win  43.9%  (95% floor  33.7%)  no edge
+     newest third (from 2024-12-28)  n=  205  win  48.3%  (95% floor  41.5%)  no edge
+    both · FX weekday                n=  680  win  50.9%  (95% floor  47.1%)  no edge
+    both · FX weekend (Fri21–Sun21 UTC) n=   39  win  56.4%  (95% floor  41.0%)  unproven
+
+################################################################################
+# W=120m · recent window · CLI equivalent: FEED_SOURCE=okx npm run bot:fade -- --lead USDTEUR --target ETHUSDT --window 120 --hold 120 --lead-move 0.1 --own-move 0.15 --side both --invert-lead --sweep 0.05,0.1,0.2 --hold-sweep 15,30,60,120 --days 540
+
+═══════ Fade · USDTEUR confirms (inverted) → ETHUSDT ═══════
+USDTEUR moved the other way ≥ 0.10% and ETHUSDT moved ≥ 0.15% over 120m → bet against it on ETHUSDT for 120m (--invert-lead)
+period 2025-06-26 → 2026-12-18 (UTC) · 155520 aligned 5m bars · breakeven 52.6% · 3.5 trades/day
+
+The plan
+  all setups                         n= 1883  win  50.3%  (95% floor  48.0%)  avg  -0.047%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2025-06-26)     n=  635  win  51.8%  (95% floor  47.9%)  avg  -0.011%  no edge
+  middle third (from 2025-12-23)     n=  716  win  50.8%  (95% floor  47.2%)  avg  -0.013%  no edge
+  newest third (from 2026-06-21)     n=  532  win  47.7%  (95% floor  43.5%)  avg  -0.137%  no edge
+
+Bet direction
+  UP   (after a joint dump)          n=  999  win  50.1%  (95% floor  47.0%)  avg  -0.032%  no edge
+  DOWN (after a joint pump)          n=  884  win  50.6%  (95% floor  47.3%)  avg  -0.064%  no edge
+
+Session
+  Asia                               n=  442  win  52.7%  (95% floor  48.1%)  avg  -0.012%  unproven
+  London                             n=  581  win  51.3%  (95% floor  47.2%)  avg   0.006%  no edge
+  NY                                 n=  860  win  48.4%  (95% floor  45.0%)  avg  -0.100%  no edge
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=  528   28.0% of trades
+  scraped a win                      n=  419   22.3% of trades
+  narrow loss                        n=  236   12.5% of trades
+  was right, then gave it back       n=  291   15.5% of trades
+  loss                               n=  316   16.8% of trades
+  complete blowout                   n=   93    4.9% of trades
+
+Controls
+  ETHUSDT moved, USDTEUR did NOT confirm n= 6040  win  54.1%  (95% floor  52.8%)  avg   0.011%  EDGE
+  ETHUSDT closes up over any 120m           50.6%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by USDTEUR move size (breakeven 52.6%)
+  ≥ 0.05%    52.2% (n=3099, floor 50.5%)
+  ≥ 0.1%     50.3% (n=1883, floor 48.0%)
+  ≥ 0.2%      52.5% (n=655, floor 48.7%)
+
+ETHUSDT by hold time
+  15m        52.3% (n=6599, floor 51.1%)
+  30m        51.8% (n=4119, floor 50.2%)
+  60m        50.4% (n=2722, floor 48.6%)
+  120m       50.3% (n=1883, floor 48.0%)
+
+Per bet direction, by third of the period and FX weekend (extra section; same events as above)
+  USDTEUR move ≥ 0.05%
+  USDTEUR up + ETHUSDT down → UP     n= 1582  win  52.1%  (95% floor  49.7%)  no edge
+     oldest third (from 2025-06-26)  n=  498  win  50.6%  (95% floor  46.2%)  no edge
+     middle third (from 2025-12-23)  n=  596  win  53.9%  (95% floor  49.8%)  unproven
+     newest third (from 2026-06-21)  n=  488  win  51.6%  (95% floor  47.2%)  no edge
+  USDTEUR down + ETHUSDT up → DOWN   n= 1517  win  52.3%  (95% floor  49.8%)  no edge
+     oldest third (from 2025-06-26)  n=  532  win  51.1%  (95% floor  46.9%)  no edge
+     middle third (from 2025-12-23)  n=  556  win  55.6%  (95% floor  51.4%)  unproven
+     newest third (from 2026-06-21)  n=  429  win  49.4%  (95% floor  44.7%)  no edge
+    both · FX weekday                n= 2741  win  51.3%  (95% floor  49.4%)  no edge
+    both · FX weekend (Fri21–Sun21 UTC) n=  358  win  59.2%  (95% floor  54.1%)  EDGE
+  USDTEUR move ≥ 0.1%
+  USDTEUR up + ETHUSDT down → UP     n=  999  win  50.1%  (95% floor  47.0%)  no edge
+     oldest third (from 2025-06-26)  n=  320  win  52.2%  (95% floor  46.7%)  no edge
+     middle third (from 2025-12-23)  n=  379  win  48.5%  (95% floor  43.6%)  no edge
+     newest third (from 2026-06-21)  n=  300  win  49.7%  (95% floor  44.0%)  no edge
+  USDTEUR down + ETHUSDT up → DOWN   n=  884  win  50.6%  (95% floor  47.3%)  no edge
+     oldest third (from 2025-06-26)  n=  315  win  51.4%  (95% floor  45.9%)  no edge
+     middle third (from 2025-12-23)  n=  337  win  53.4%  (95% floor  48.1%)  unproven
+     newest third (from 2026-06-21)  n=  232  win  45.3%  (95% floor  39.0%)  no edge
+    both · FX weekday                n= 1753  win  49.9%  (95% floor  47.5%)  no edge
+    both · FX weekend (Fri21–Sun21 UTC) n=  130  win  56.2%  (95% floor  47.6%)  unproven
+  USDTEUR move ≥ 0.2%
+  USDTEUR up + ETHUSDT down → UP     n=  331  win  52.9%  (95% floor  47.5%)  unproven
+     oldest third (from 2025-06-26)  n=  100  win  59.0%  (95% floor  49.2%)  unproven
+     middle third (from 2025-12-23)  n=  146  win  52.1%  (95% floor  44.0%)  no edge
+     newest third (from 2026-06-21)  n=   85  win  47.1%  (95% floor  36.8%)  no edge
+  USDTEUR down + ETHUSDT up → DOWN   n=  324  win  52.2%  (95% floor  46.7%)  no edge
+     oldest third (from 2025-06-26)  n=  115  win  55.7%  (95% floor  46.5%)  unproven
+     middle third (from 2025-12-23)  n=  140  win  52.9%  (95% floor  44.6%)  unproven
+     newest third (from 2026-06-21)  n=   69  win  44.9%  (95% floor  33.8%)  no edge
+    both · FX weekday                n=  614  win  51.6%  (95% floor  47.7%)  no edge
+    both · FX weekend (Fri21–Sun21 UTC) n=   41  win  65.9%  (95% floor  50.5%)  unproven
+
+################################################################################
+# W=120m · older window · CLI equivalent: FEED_SOURCE=okx npm run bot:fade -- --lead USDTEUR --target ETHUSDT --window 120 --hold 120 --lead-move 0.1 --own-move 0.15 --side both --invert-lead --sweep 0.05,0.1,0.2 --hold-sweep 15,30,60,120 --days 540 --skip-days 540
+
+═══════ Fade · USDTEUR confirms (inverted) → ETHUSDT ═══════
+USDTEUR moved the other way ≥ 0.10% and ETHUSDT moved ≥ 0.15% over 120m → bet against it on ETHUSDT for 120m (--invert-lead)
+period 2024-01-03 → 2025-06-26 (UTC) · 155520 aligned 5m bars · breakeven 52.6% · 3.6 trades/day
+
+The plan
+  all setups                         n= 1921  win  48.9%  (95% floor  46.6%)  avg  -0.054%  no edge
+
+Does it hold in every third of the period?
+  oldest third (from 2024-01-03)     n=  475  win  47.8%  (95% floor  43.3%)  avg  -0.109%  no edge
+  middle third (from 2024-07-01)     n=  557  win  49.2%  (95% floor  45.1%)  avg  -0.021%  no edge
+  newest third (from 2024-12-28)     n=  889  win  49.3%  (95% floor  46.0%)  avg  -0.045%  no edge
+
+Bet direction
+  UP   (after a joint dump)          n=  915  win  50.9%  (95% floor  47.7%)  avg  -0.068%  no edge
+  DOWN (after a joint pump)          n= 1006  win  47.0%  (95% floor  44.0%)  avg  -0.041%  no edge
+
+Session
+  Asia                               n=  484  win  51.0%  (95% floor  46.6%)  avg  -0.004%  no edge
+  London                             n=  559  win  45.8%  (95% floor  41.7%)  avg  -0.120%  no edge
+  NY                                 n=  878  win  49.7%  (95% floor  46.4%)  avg  -0.039%  no edge
+
+How the trades played out (distances in typical 30m moves)
+  clean win                          n=  511   26.6% of trades
+  scraped a win                      n=  428   22.3% of trades
+  narrow loss                        n=  273   14.2% of trades
+  was right, then gave it back       n=  324   16.9% of trades
+  loss                               n=  281   14.6% of trades
+  complete blowout                   n=  104    5.4% of trades
+
+Controls
+  ETHUSDT moved, USDTEUR did NOT confirm n= 6106  win  52.3%  (95% floor  51.0%)  avg   0.009%  no edge
+  ETHUSDT closes up over any 120m           51.3%
+
+EDGE = even the 95% floor beats breakeven. unproven = headline beats it but the
+sample can't rule out a coin flip. Trust a slice only at n ≥ 50.
+═══════════════════════════════════
+
+ETHUSDT by USDTEUR move size (breakeven 52.6%)
+  ≥ 0.05%    49.7% (n=3245, floor 48.0%)
+  ≥ 0.1%     48.9% (n=1921, floor 46.6%)
+  ≥ 0.2%      50.8% (n=847, floor 47.4%)
+
+ETHUSDT by hold time
+  15m        51.3% (n=6952, floor 50.1%)
+  30m        50.9% (n=4302, floor 49.4%)
+  60m        51.5% (n=2825, floor 49.6%)
+  120m       48.9% (n=1921, floor 46.6%)
+
+Per bet direction, by third of the period and FX weekend (extra section; same events as above)
+  USDTEUR move ≥ 0.05%
+  USDTEUR up + ETHUSDT down → UP     n= 1576  win  51.4%  (95% floor  48.9%)  no edge
+     oldest third (from 2024-01-03)  n=  426  win  49.5%  (95% floor  44.8%)  no edge
+     middle third (from 2024-07-01)  n=  510  win  53.5%  (95% floor  49.2%)  unproven
+     newest third (from 2024-12-28)  n=  640  win  50.9%  (95% floor  47.1%)  no edge
+  USDTEUR down + ETHUSDT up → DOWN   n= 1669  win  48.1%  (95% floor  45.7%)  no edge
+     oldest third (from 2024-01-03)  n=  420  win  48.1%  (95% floor  43.4%)  no edge
+     middle third (from 2024-07-01)  n=  540  win  48.0%  (95% floor  43.8%)  no edge
+     newest third (from 2024-12-28)  n=  709  win  48.2%  (95% floor  44.6%)  no edge
+    both · FX weekday                n= 2682  win  48.9%  (95% floor  47.0%)  no edge
+    both · FX weekend (Fri21–Sun21 UTC) n=  563  win  53.6%  (95% floor  49.5%)  unproven
+  USDTEUR move ≥ 0.1%
+  USDTEUR up + ETHUSDT down → UP     n=  915  win  50.9%  (95% floor  47.7%)  no edge
+     oldest third (from 2024-01-03)  n=  224  win  46.4%  (95% floor  40.0%)  no edge
+     middle third (from 2024-07-01)  n=  268  win  52.6%  (95% floor  46.6%)  no edge
+     newest third (from 2024-12-28)  n=  423  win  52.2%  (95% floor  47.5%)  no edge
+  USDTEUR down + ETHUSDT up → DOWN   n= 1006  win  47.0%  (95% floor  44.0%)  no edge
+     oldest third (from 2024-01-03)  n=  251  win  49.0%  (95% floor  42.9%)  no edge
+     middle third (from 2024-07-01)  n=  289  win  46.0%  (95% floor  40.4%)  no edge
+     newest third (from 2024-12-28)  n=  466  win  46.6%  (95% floor  42.1%)  no edge
+    both · FX weekday                n= 1764  win  48.9%  (95% floor  46.6%)  no edge
+    both · FX weekend (Fri21–Sun21 UTC) n=  157  win  48.4%  (95% floor  40.7%)  no edge
+  USDTEUR move ≥ 0.2%
+  USDTEUR up + ETHUSDT down → UP     n=  410  win  54.6%  (95% floor  49.8%)  unproven
+     oldest third (from 2024-01-03)  n=  110  win  55.5%  (95% floor  46.1%)  unproven
+     middle third (from 2024-07-01)  n=  108  win  54.6%  (95% floor  45.2%)  unproven
+     newest third (from 2024-12-28)  n=  192  win  54.2%  (95% floor  47.1%)  unproven
+  USDTEUR down + ETHUSDT up → DOWN   n=  437  win  47.1%  (95% floor  42.5%)  no edge
+     oldest third (from 2024-01-03)  n=  101  win  45.5%  (95% floor  36.2%)  no edge
+     middle third (from 2024-07-01)  n=  115  win  52.2%  (95% floor  43.1%)  no edge
+     newest third (from 2024-12-28)  n=  221  win  45.2%  (95% floor  38.8%)  no edge
+    both · FX weekday                n=  805  win  50.9%  (95% floor  47.5%)  no edge
+    both · FX weekend (Fri21–Sun21 UTC) n=   42  win  47.6%  (95% floor  33.4%)  no edge
