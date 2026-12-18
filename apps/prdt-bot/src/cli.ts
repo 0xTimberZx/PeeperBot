@@ -1151,9 +1151,11 @@ async function cmdLeadLag(flags: Map<string, string>): Promise<void> {
     pivotStrength: Number(flags.get("pivot-strength") ?? DEFAULT_LEADLAG_PARAMS.pivotStrength),
     pivotMaxAgeBars: Number(flags.get("pivot-age") ?? DEFAULT_LEADLAG_PARAMS.pivotMaxAgeBars),
   };
+  // --skip-days N = end the window N days ago, to test a period not yet looked at.
+  const skipDays = Number(flags.get("skip-days") ?? 0);
   const breakeven = 1 / cfg.payout;
 
-  const end = Date.now();
+  const end = Date.now() - skipDays * 86_400_000;
   console.error(`[leadlag] fetching ${count} × ${interval} bars each for ${lead} and ${follow}…`);
   const [leadCandles, followCandles] = await Promise.all([
     fetchHistory({ symbol: lead, interval, count, endTime: end }),
@@ -1183,7 +1185,7 @@ async function cmdLeadLag(flags: Map<string, string>): Promise<void> {
 
   if (flags.get("json") === "true") {
     console.log("----- COPY BELOW (JSON) -----");
-    console.log(JSON.stringify({ lead, follow, barMin, days, breakeven, generated: new Date(end).toISOString(), report, sweep: sweepRows }));
+    console.log(JSON.stringify({ lead, follow, barMin, days, skipDays, breakeven, generated: new Date(end).toISOString(), report, sweep: sweepRows }));
     console.log("----- COPY ABOVE -----\n");
   }
 }
@@ -1690,7 +1692,7 @@ async function main(): Promise<void> {
           `                     # watch a trader's X posts; page you when he opens a position, with the\n` +
           `                     # levels he named placed against price + the high-volume shelves.\n` +
           `                     # --once for a cron tick · --test to ping your phone · --fixture f.json to replay\n` +
-          `  peeperbot leadlag   [--lead COREUSDT] [--follow BTCUSDT] [--days 60] [--window 30] [--min-move 1]\n` +
+          `  peeperbot leadlag   [--lead COREUSDT] [--follow BTCUSDT] [--days 60] [--skip-days N] [--window 30] [--min-move 1]\n` +
           `                     # backtest: lead asset moves → does BTC follow one window later? (+BTC pivot filter)\n` +
           `  peeperbot fade      [--lead COREUSDT] [--target BTCUSDT,ETHUSDT] [--days 180] [--side dump|pump|both]\n` +
           `                     #   [--window 30] [--hold 30] [--lead-move 1.5] [--own-move 0.15] [--skip-days 0]\n` +

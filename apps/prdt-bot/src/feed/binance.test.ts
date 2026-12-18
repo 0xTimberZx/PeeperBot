@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { fetchKlines, fetchHistory, RATE_LIMIT_BACKOFF_MS } from "./binance.js";
+import { fetchKlines, fetchHistory, RATE_LIMIT_BACKOFF_MS, gateFuturesPageLimit } from "./binance.js";
 
 // Fake fetch that routes by URL host and returns each exchange's native shape.
 function stubFetch(handler: (url: string) => { ok: boolean; status?: number; body?: unknown }) {
@@ -14,7 +14,7 @@ function stubFetch(handler: (url: string) => { ok: boolean; status?: number; bod
   });
 }
 
-const ENV_KEYS = ["FEED_SOURCE", "FEED_FALLBACKS", "OKX_SWAP"];
+const ENV_KEYS = ["FEED_SOURCE", "FEED_FALLBACKS", "OKX_SWAP", "GATE_FUTURES", "GATE_FUTURES_PRICE"];
 const saved: Record<string, string | undefined> = {};
 beforeEach(() => {
   for (const k of ENV_KEYS) saved[k] = process.env[k];
@@ -186,6 +186,40 @@ describe("KuCoin, Gate.io, 429 retry and per-call chains", () => {
     });
     const c = await fetchHistory({ symbol: "ETHUSDT", interval: "4h", count: 1, endTime: T - 1, sources: ["gate"] });
     expect(c).toEqual([{ openTime: T - H4, open: 20, high: 23, low: 19, close: 21, volume: 7, closeTime: T - 1 }]);
+  });
+
+  it("reads the Gate USDT perpetual for symbols in GATE_FUTURES (object rows, oldest-first)", async () => {
+    process.env.GATE_FUTURES = "gbpusdusdt";
+    const urls: string[] = [];
+    // Recent timestamps, so the 10,000-candle clamp leaves the page alone.
+    const t0 = Date.now() - (Date.now() % 300_000) - 600_000;
+    stubFetch((url) => {
+      urls.push(url);
+      return { ok: true, body: [{ t: t0 / 1000, o: "1.27", h: "1.28", l: "1.26", c: "1.275", v: 3, sum: "3.8" }] };
+    });
+    const c = await fetchHistory({ symbol: "GBPUSDUSDT", interval: "5m", count: 1, endTime: t0 + 299_999, sources: ["gate"] });
+    expect(urls[0]).toContain("/futures/usdt/candlesticks");
+    expect(urls[0]).toContain("contract=GBPUSD_USDT");
+    expect(c).toEqual([{ openTime: t0, open: 1.27, high: 1.28, low: 1.26, close: 1.275, volume: 3, closeTime: t0 + 299_999 }]);
+    // Other symbols still read Gate spot.
+    await fetchHistory({ symbol: "ETHUSDT", interval: "5m", count: 1, endTime: t0, sources: ["gate"] }).catch(() => undefined);
+    expect(urls.some((u) => u.includes("currency_pair=ETH_USDT"))).toBe(true);
+    // GATE_FUTURES_PRICE=index reads the contract's index candles instead.
+    process.env.GATE_FUTURES_PRICE = "index";
+    await fetchHistory({ symbol: "GBPUSDUSDT", interval: "5m", count: 1, endTime: t0 + 299_999, sources: ["gate"] });
+    expect(urls[urls.length - 1]).toContain("contract=index_GBPUSD_USDT");
+    process.env.GATE_FUTURES_PRICE = "bid";
+    await expect(fetchHistory({ symbol: "GBPUSDUSDT", interval: "5m", count: 1, endTime: t0, sources: ["gate"] })).rejects.toThrow(/GATE_FUTURES_PRICE/);
+  });
+
+  it("clamps Gate futures pages to the 10,000-candle limit", () => {
+    const step = 300_000;
+    const now = 10_000_000 * step;
+    expect(gateFuturesPageLimit(now, 1000, step, now)).toBe(1000);
+    // 9,995 bars back is the floor: a page ending 9,500 bars ago has room for 495.
+    expect(gateFuturesPageLimit(now - 9_500 * step, 1000, step, now)).toBe(495);
+    expect(gateFuturesPageLimit(now - 9_995 * step, 1000, step, now)).toBe(0);
+    expect(gateFuturesPageLimit(now - 20_000 * step, 1000, step, now)).toBe(0);
   });
 
   it("retries a rate-limited (429) request, then falls back down the chain", async () => {
