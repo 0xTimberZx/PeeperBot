@@ -1,4 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
+import { AlertDispatcher } from "../alerts.js";
+import { followConfigFromEnv, TraderFollowWatcher } from "./run.js";
 import { ThirdPartyTweetSource } from "./thirdPartyTweetSource.js";
 import { TweetSourceUnavailableError } from "./tweetSource.js";
 
@@ -190,6 +192,29 @@ describe("response normalizing", () => {
 });
 
 describe("failure handling", () => {
+  it("ends the continuous watcher on a permanent shutdown instead of polling forever", async () => {
+    const watcher = new TraderFollowWatcher(
+      followConfigFromEnv({ statePath: null, journalPath: null, pollSeconds: 0 }),
+      src(),
+      new AlertDispatcher([])
+    );
+    const fetch = vi.fn();
+    globalThis.fetch = fetch;
+    // Bound the test even if the loop regresses and polls again.
+    fetch.mockResolvedValueOnce(Response.json({ code: "service_discontinued" }, { status: 410 }));
+    fetch.mockImplementation(async () => {
+      watcher.stop();
+      return new Response("{}", { status: 503 });
+    });
+    await expect(watcher.start()).rejects.toThrow(/discontinued/);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not diagnose an unrelated 410 as a shutdown", async () => {
+    mockJson({ code: "gone" }, 410);
+    await expect(src().fetchRecent({ handle: "a", limit: 5 })).rejects.toThrow(/HTTP 410/);
+  });
+
   it("treats a rate limit as temporary, so the watcher skips a tick and lives", async () => {
     mockJson({}, 429);
     await expect(src().fetchRecent({ handle: "a", limit: 5 })).rejects.toBeInstanceOf(TweetSourceUnavailableError);
