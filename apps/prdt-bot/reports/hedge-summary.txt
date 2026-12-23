@@ -1,0 +1,36 @@
+Perp hedge on fade calls — summary (reports/hedge-540d.txt, reports/hedge-older540d.txt)
+Research only. Nothing here places or simulates placing real orders.
+
+Plan tested: on every CORE dump-fade call (bet the coin UP 30m on PRDT, 1.9x), also open a perp
+OPPOSITE the call (short) with notional h × stake at leverage L, closed at expiry.
+Fees 0.05%/side on notional; funding ignored (30m hold); liquidation on the 1m path at
+max(1/L − 0.5%, 0.5/L) adverse (19.5% @5x … 0.5% @100x, 0.125% @400x), losing the whole margin.
+Spot OKX prices stand in for the perp (no basis, no slippage). Every call had a full 1m path.
+
+Mean P&L per trade, in binary stakes (95% CI)          recent 540d               older 540d
+                                                   BTC n=1211  ETH n=1289    BTC n=1527  ETH n=1603
+  binary alone                                       +0.081      +0.088        +0.064      +0.043
+  h=1  @5x   (Δ vs binary)                           −0.0012     −0.0011       −0.0013     −0.0011
+  h=5  @5x   (Δ)                                     −0.0059     −0.0056       −0.0066     −0.0057
+  h=5  @100x (Δ)                                     −0.0102     −0.0126       −0.0122     −0.0134
+  h=5  @400x (Δ)                                     −0.0073     −0.0083       −0.0084     −0.0085
+  share of trades > 0: identical to binary alone in every cell (56.9% / 57.3% / 56.0% / 54.9%)
+  sd per trade: 0.94 alone → 0.91–0.92 at h=5 (best case, ≤ 6% of variance removed)
+  liquidation rate: 0% @5–10x, ~0.4% @25x, 3–5% @50x, 25–40% @100x, 76–83% @400x
+
+Every (h, L) lowers the mean in every window, coin and third. Not one raises it.
+The perp leg's mean is negative everywhere: ≈ −0.001 × h from fees (0.1% round trip) plus
+a small extra loss because it bets against a call that wins 55–57%.
+
+Why it can't "skew the odds": the binary swings 1.9 stakes between a win and a loss; a 30m
+fade move is 0.40–0.59% on average, so a perp of h stakes moves ≈ 0.005 × h stakes. At h=5
+that is 0.025 stakes — it never turns a −1 into a winner, so the win share is unchanged.
+To offset a typical move one-for-one the perp would need h ≈ 170–250, whose round-trip fees
+alone (≈ 0.17–0.25 stakes per trade) are 2–5× the binary's whole edge (0.04–0.09).
+
+High leverage: liquidation loses only the margin h/L, so 400x liquidates 76–83% of trades yet
+each loss is tiny; the result is a perp that mostly just pays fees and is cut out before it can
+pay on losing calls (variance removed falls to ~1.5% at h=5). 100x is the worst cell: 25–40%
+liquidations at a 0.5% wick, margin h/100 big enough to cost, and the worst trade becomes a
+binary loss AND a liquidation (−1.05 at h=5). Both legs can lose at once: a wick up liquidates
+the short, then price falls back and the UP call loses too.

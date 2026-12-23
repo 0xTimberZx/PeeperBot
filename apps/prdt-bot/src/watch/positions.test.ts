@@ -106,3 +106,26 @@ describe("in the fade watch chat", () => {
     expect(printed.join("\n")).not.toMatch(/10x|LONG|100,000/);
   });
 });
+
+describe("changing leverage on an open position", () => {
+  it.each([
+    ["reduced BTC leverage to 40x", { kind: "leverage", asset: "BTC", leverage: 40 }],
+    ["decreased to 40", { kind: "leverage", asset: null, leverage: 40 }],
+    ["Reduced lev 25x", { kind: "leverage", asset: null, leverage: 25 }],
+    ["lowered eth leverage to 10", { kind: "leverage", asset: "ETH", leverage: 10 }],
+  ])("%s", (text, want) => expect(parsePosition(text)).toEqual(want));
+
+  it("moves the rough liquidation level and warns afresh against it", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "poslev-")), "positions.json");
+    let bars: Candle[] = [bar(0, 100_000)];
+    const book = new PositionBook(path, async () => bars);
+    expect(await book.handle("decreased to 40", 1, T0)).toContain("No open leverage position");
+    expect(await book.handle("btc 400x short", 2, T0)).toMatch(/100,250/); // 0.25% away
+    bars = [bar(1, 100_200, 100_200)]; // 80% of the way at 400x
+    expect((await book.check(T0 + 2 * MIN))[0]!.text).toContain("80%");
+    expect(await book.handle("reduced BTC leverage to 40x", 3, T0 + 2 * MIN)).toMatch(/400x → 40x[\s\S]*102,500 \(a 2\.5% move/);
+    bars = [bar(2, 101_300, 101_300)]; // 52% of the way to the new level: halfway warning again
+    expect((await book.check(T0 + 3 * MIN))[0]!.text).toMatch(/BTC SHORT 40x[\s\S]*102,500/);
+    expect(JSON.parse(readFileSync(path, "utf8"))[0]).toMatchObject({ leverage: 40 });
+  });
+});

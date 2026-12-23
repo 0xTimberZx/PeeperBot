@@ -27,6 +27,7 @@ export type PosSide = "LONG" | "SHORT";
 export type PositionMessage =
   | { kind: "open"; asset: string; side: PosSide; leverage: number | null; minutes: number | null; entry: number | null }
   | { kind: "close"; asset: string | null }
+  | { kind: "leverage"; asset: string | null; leverage: number }
   | { kind: "list" }
   | { kind: "unclear"; ask: string };
 
@@ -47,6 +48,16 @@ export function parsePosition(message: string): PositionMessage | null {
   const asset = assets.size === 1 ? [...assets][0]! : null;
   // Short and starting with the word, so "closed my laptop, back later" isn't read as an exit.
   if (/^(im |i )?(close|closed|exit|exited|closing)\b/.test(text.trim()) && words.filter((w) => !(w in ASSETS)).length <= 4) return { kind: "close", asset };
+
+  // "reduced btc leverage to 40x", "decreased to 40", "lowered lev 25x": a change to an open position.
+  if (/\b(reduc\w*|decreas\w*|lower\w*|cut|dropped|increas\w*|rais\w*|changed|adjusted|set)\b/.test(text) && (/\b(lev|leverage)\b/.test(text) || /\bto\s*\d/.test(text))) {
+    const n = /(\d+(?:\.\d+)?)\s?x?(?![\d.])/.exec(text.replace(/@\s*\$?\d[\d.]*k?/g, " "));
+    if (n !== null) {
+      const leverage = Number(n[1]);
+      if (!(leverage >= 1 && leverage <= 1000)) return { kind: "unclear", ask: `${leverage}x doesn't look right. Send e.g. "reduced btc leverage to 40x".` };
+      return { kind: "leverage", asset, leverage };
+    }
+  }
 
   const lev = /(?:^|[^\w.])(\d+(?:\.\d+)?)\s?x(?![a-z0-9])|(?:^|\s)x(\d+(?:\.\d+)?)\b/.exec(text);
   const time = /(?:^|[^\w.])(\d+(?:\.\d+)?)\s?(m|min|mins|minute|minutes|h|hr|hrs|hour|hours)(?![a-z0-9])/.exec(text);
@@ -194,6 +205,23 @@ export class PositionBook {
           return `👍 Closed: ${describe(p)}. ${p.asset} is ${usd(px)}, ${signed(g)} your way${p.leverage === null ? "" : `, about ${signed(g * p.leverage, 1)} on margin before fees`}.`;
         })
         .join("\n");
+    }
+    if (m.kind === "leverage") {
+      const mine = this.open.filter((p) => p.leverage !== null && (m.asset === null || p.asset === m.asset));
+      if (mine.length === 0) return `No open leverage position${m.asset === null ? "" : ` in ${m.asset}`} logged. Log it first, e.g. "btc ${m.leverage}x short @ 47350".`;
+      if (mine.length > 1) return `More than one open leverage position${m.asset === null ? "" : ` in ${m.asset}`}. Send "closed" for the old one first, or name the coin.`;
+      const p = mine[0]!;
+      const was = p.leverage!;
+      // Less leverage (more margin) moves the rough liquidation further away: warn afresh against the new level.
+      const next: Position = { ...p, leverage: m.leverage, told: [] };
+      this.open = this.open.map((x) => (x === p ? next : x));
+      this.save();
+      const liq = roughLiq(next);
+      const px = await this.price(p.asset);
+      const verb = m.leverage < was ? "Reduced" : m.leverage > was ? "Raised" : "Kept";
+      const parts = [`🔧 ${verb}: ${p.asset} ${p.side} ${was}x → ${m.leverage}x, entry ${usd(p.entry)}.`];
+      if (liq !== null) parts.push(`Rough liquidation now ${usd(liq)} (a ${(100 / m.leverage).toFixed(1)}% move from entry)${px === null ? "" : `; ${p.asset} is ${usd(px)}`}. The real level depends on your exchange's margin and fees. I'll warn you again at halfway and at 80%.`);
+      return parts.join("\n");
     }
     const entry = m.entry ?? (await this.price(m.asset));
     if (entry === null) return `I couldn't get the ${m.asset} price just now. Send it again with your entry, e.g. "${text.trim()} @ 97000".`;
