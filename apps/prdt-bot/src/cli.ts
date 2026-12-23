@@ -41,7 +41,7 @@ import { FadeWatcher, FadeJournal, SKIPPED_NOT_NEAR_LOW, TOP_OF_RANGE, confirmJo
 import { AaveHealthMonitor, aaveConfigFrom } from "./watch/aaveHealthRun.js";
 import { FadeOutcomeLog, TelegramInbox, callKey, formatRecord, latestOutcomes, withAutoMissed, yourRecord } from "./watch/fadeReplies.js";
 import { SubscriberStore } from "./watch/subscribers.js";
-import { DeribitOiLogger, snapshotSummary } from "./feed/deribitOptions.js";
+import { DeribitDailyNote, DeribitOiLogger, snapshotSummary } from "./feed/deribitOptions.js";
 import { ImbalanceWatcher, imbalanceConfigFromEnv } from "./watch/imbalanceWatch.js";
 import { describeGap, describeStats, fmtPrice } from "./analysis/imbalance.js";
 import { analyzeBand, formatBand, DEFAULT_BAND_PARAMS, type BandParams } from "./analysis/band.js";
@@ -1022,6 +1022,16 @@ async function cmdFadeWatch(flags: Map<string, string>): Promise<void> {
   if ((process.env.DERIBIT_LOG ?? "on").toLowerCase() !== "off" && flags.get("report") !== "true" && flags.get("review") !== "true") {
     const oi = new DeribitOiLogger(process.env.DERIBIT_LOG_PATH ?? "./data/deribit-oi.jsonl");
     watcher.addSideTask((now) => oi.maybeSnapshot(now));
+    // A short daily note to the owner (~06:00 UTC, before the 08:00 expiry). DERIBIT_NOTE=off stops it.
+    if ((process.env.DERIBIT_NOTE ?? "on").toLowerCase() !== "off") {
+      const note = new DeribitDailyNote("./data/deribit-note.json", async (text) => {
+        await dispatcher.dispatch({
+          symbol: "BTCUSDT", timeframeMin: 0, direction: "UP", confidence: 0, entryPrice: 0,
+          reason: text, strategy: "deribit-note", live: false, ts: Date.now(), kind: "info",
+        });
+      });
+      watcher.addSideTask((now) => note.maybeSend(now, oi.latest));
+    }
   }
   // The bot's command menu in Telegram. Best-effort: never blocks the watch.
   if (inbox !== null && flags.get("report") !== "true" && flags.get("review") !== "true") {

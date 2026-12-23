@@ -75,3 +75,39 @@ describe("DeribitOiLogger", () => {
     expect(snapshotSummary(path)).toMatchObject({ n: 2, first: NOW });
   });
 });
+
+describe("daily Deribit note", () => {
+  const snap = (ts: number) => ({
+    ts,
+    underlying: 47340,
+    expiries: [{ expiry: Date.UTC(2026, 11, 24, 8), label: "24DEC26", strikes: [], totalCallOi: 1200, totalPutOi: 900, maxPain: 46000, topStrikes: [50000, 46000, 43000] }],
+  });
+
+  it("reads plainly and says it's untested", async () => {
+    const { formatDailyNote } = await import("./deribitOptions.js");
+    const t = formatDailyNote(snap(Date.UTC(2026, 11, 24, 6)))!;
+    expect(t).toContain("24DEC26 08:00 UTC expiry (in ~2h) · info, not a signal");
+    expect(t).toContain("max pain 46,000 (2.8% below)");
+    expect(t).toContain("50,000 (5.6% above) · 46,000 (2.8% below) · 43,000 (9.2% below)");
+    expect(t).toContain("put/call 0.75");
+    expect(t).toContain("Untested");
+    expect(t).not.toMatch(/core/i);
+  });
+
+  it("sends once a day between 06:00 and 08:00 UTC, only from a fresh snapshot", async () => {
+    const { DeribitDailyNote } = await import("./deribitOptions.js");
+    const dir = mkdtempSync(join(tmpdir(), "deribitnote-"));
+    const sent: string[] = [];
+    const note = new DeribitDailyNote(join(dir, "note.json"), async (t) => void sent.push(t));
+    const day = Date.UTC(2026, 11, 24);
+    expect(await note.maybeSend(day + 5 * 3_600_000, snap(day + 5 * 3_600_000))).toBe(false); // before 06:00
+    expect(await note.maybeSend(day + 6 * 3_600_000, null)).toBe(false); // no snapshot yet
+    expect(await note.maybeSend(day + 6 * 3_600_000, snap(day + 3 * 3_600_000))).toBe(false); // stale
+    expect(await note.maybeSend(day + 6 * 3_600_000, snap(day + 6 * 3_600_000 - 60_000))).toBe(true);
+    expect(await note.maybeSend(day + 7 * 3_600_000, snap(day + 7 * 3_600_000))).toBe(false); // already sent today
+    const again = new DeribitDailyNote(join(dir, "note.json"), async (t) => void sent.push(t));
+    expect(await again.maybeSend(day + 7 * 3_600_000, snap(day + 7 * 3_600_000))).toBe(false); // survives a restart
+    expect(await note.maybeSend(day + 30 * 3_600_000, snap(day + 30 * 3_600_000))).toBe(true); // next day 06:00
+    expect(sent).toHaveLength(2);
+  });
+});
