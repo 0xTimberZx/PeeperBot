@@ -1,0 +1,147 @@
+═══════ PancakeSwap Prediction losing bursts → bet the retrace · BTC · BNB Chain ═══════
+source: BNB Chain contract state via https://bsc-dataseed.bnbchain.org, PancakeSwap Prediction BTCUSD 0x48781a7d35f6137a9135Bbb984AF65fd6AB25618, rounds(epoch) for epochs 1–133217
+        address from PancakeSwap's docs (docs.pancake.xyz, Prediction FAQ, "What's the Pancake Prediction contract address?", BNB Chain BTCUSD)
+rounds: 133217 five-minute rounds · 2025-09-08 06:37 → 2026-12-23 06:12 UTC · 56872 with any money (42.7%)
+        settled by the contract's Chainlink lock/close prices: 3 ties (house takes the pot), 4218 cancelled (left out)
+        paid-out pool matches the price outcome in 54163 of 54163 funded rounds with a payout
+        pot per funded round (BNB): median 0.0136, 95th pct 0.1436, max 112.6149
+entries: one per round side with money (all bettors of that side together, placed at lock, settling at close) · UP 54148 · DOWN 53939 · lost 53924
+        individual bets, bet counts and wallets are not in contract state (they exist only as event logs, which keyless RPCs won't serve for old blocks):
+        "N losers within W" = N rounds within W where that side's money lost; the single-wallet mode cannot run
+prices for the bet: BTCUSDT from FEED_SOURCE=okx, 135783 × 5m bars
+grid (fixed in advance): all bettors × W 60/120m × N 5/10/20; quiet 15m; holds 30/60/120m
+        a signal comes 15m after the side's last entry, so W 60m spans at most 11 settled rounds of that side (N 20 cannot fire) and W 120m at most 23
+control: up to 10 nearest bars with a same-sign W-move 0.8–1.25× the signal's and no burst; controls overlap, so their floor is optimistic
+halves/thirds: equal calendar slices of 2025-09-08 00:00 → 2026-12-23 06:14
+breakeven 52.6% · cells show win rate (Wilson 95% floor) n
+
+Signals per cell (bet side = losers' side):
+  all    W= 60m N= 5   1549 signals  (UP 766 · DOWN 783)
+  all    W= 60m N=10      0 signals  (UP 0 · DOWN 0)
+  all    W= 60m N=20      0 signals  (UP 0 · DOWN 0)
+  all    W=120m N= 5   7411 signals  (UP 3732 · DOWN 3679)
+  all    W=120m N=10    995 signals  (UP 489 · DOWN 506)
+  all    W=120m N=20      0 signals  (UP 0 · DOWN 0)
+
+── mode all · W 60m · N 5 · 1549 signals ──
+  bet UP   H= 30m  all 52.9% (49.3%) n=766        control 52.3% (51.2%) n=7629      
+      halves 50.9% (46.5%) n=485 | 56.2% (50.4%) n=281
+      thirds 49.3% (44.3%) n=373 | 53.2% (46.3%) n=205 | 59.6% (52.4%) n=188
+  bet UP   H= 60m  all 51.2% (47.6%) n=766        control 50.7% (49.5%) n=7629      
+      halves 50.9% (46.5%) n=485 | 51.6% (45.8%) n=281
+      thirds 50.7% (45.6%) n=373 | 52.7% (45.9%) n=205 | 50.5% (43.4%) n=188
+  bet UP   H=120m  all 54.3% (50.8%) n=766        control 49.6% (48.5%) n=7629      
+      halves 53.8% (49.4%) n=485 | 55.2% (49.3%) n=281
+      thirds 54.7% (49.6%) n=373 | 52.7% (45.9%) n=205 | 55.3% (48.2%) n=188
+  bet DOWN H= 30m  all 48.0% (44.5%) n=783        control 51.8% (50.7%) n=7802      
+      halves 46.4% (42.1%) n=522 | 51.3% (45.3%) n=261
+      thirds 46.3% (41.3%) n=387 | 50.2% (43.9%) n=235 | 49.1% (41.5%) n=161
+  bet DOWN H= 60m  all 47.1% (43.7%) n=783        control 53.1% (52.0%) n=7802      
+      halves 46.9% (42.7%) n=522 | 47.5% (41.5%) n=261
+      thirds 44.2% (39.3%) n=387 | 55.3% (48.9%) n=235 | 42.2% (34.9%) n=161
+  bet DOWN H=120m  all 49.4% (45.9%) n=783        control 53.8% (52.7%) n=7802      
+      halves 49.2% (45.0%) n=522 | 49.8% (43.8%) n=261
+      thirds 45.7% (40.8%) n=387 | 55.3% (48.9%) n=235 | 49.7% (42.1%) n=161
+
+── mode all · W 60m · N 10 · 0 signals ──
+  bet UP   H= 30m  all —                          control —                         
+      halves — | —
+      thirds — | — | —
+  bet UP   H= 60m  all —                          control —                         
+      halves — | —
+      thirds — | — | —
+  bet UP   H=120m  all —                          control —                         
+      halves — | —
+      thirds — | — | —
+  bet DOWN H= 30m  all —                          control —                         
+      halves — | —
+      thirds — | — | —
+  bet DOWN H= 60m  all —                          control —                         
+      halves — | —
+      thirds — | — | —
+  bet DOWN H=120m  all —                          control —                         
+      halves — | —
+      thirds — | — | —
+
+── mode all · W 60m · N 20 · 0 signals ──
+  bet UP   H= 30m  all —                          control —                         
+      halves — | —
+      thirds — | — | —
+  bet UP   H= 60m  all —                          control —                         
+      halves — | —
+      thirds — | — | —
+  bet UP   H=120m  all —                          control —                         
+      halves — | —
+      thirds — | — | —
+  bet DOWN H= 30m  all —                          control —                         
+      halves — | —
+      thirds — | — | —
+  bet DOWN H= 60m  all —                          control —                         
+      halves — | —
+      thirds — | — | —
+  bet DOWN H=120m  all —                          control —                         
+      halves — | —
+      thirds — | — | —
+
+── mode all · W 120m · N 5 · 7411 signals ──
+  bet UP   H= 30m  all 50.4% (48.8%) n=3732       control 51.0% (50.5%) n=36846     
+      halves 51.6% (49.4%) n=1968 | 49.1% (46.8%) n=1764
+      thirds 51.2% (48.7%) n=1440 | 48.8% (46.0%) n=1208 | 51.1% (48.1%) n=1084
+  bet UP   H= 60m  all 50.8% (49.2%) n=3732       control 53.3% (52.8%) n=36846     
+      halves 52.7% (50.5%) n=1968 | 48.7% (46.4%) n=1764
+      thirds 53.2% (50.6%) n=1440 | 49.3% (46.5%) n=1208 | 49.3% (46.3%) n=1084
+  bet UP   H=120m  all 51.3% (49.7%) n=3732       control 53.3% (52.8%) n=36846     
+      halves 52.5% (50.3%) n=1968 | 50.1% (47.7%) n=1764
+      thirds 53.1% (50.5%) n=1440 | 50.6% (47.8%) n=1208 | 49.9% (46.9%) n=1084
+  bet DOWN H= 30m  all 50.0% (48.3%) n=3679       control 50.5% (50.0%) n=36246     
+      halves 49.3% (47.1%) n=2077 | 50.9% (48.4%) n=1602
+      thirds 49.4% (46.8%) n=1449 | 50.4% (47.7%) n=1267 | 50.2% (47.0%) n=963
+  bet DOWN H= 60m  all 50.2% (48.6%) n=3679       control 48.7% (48.2%) n=36246     
+      halves 49.5% (47.3%) n=2077 | 51.2% (48.7%) n=1602
+      thirds 49.1% (46.6%) n=1449 | 51.4% (48.6%) n=1267 | 50.4% (47.2%) n=963
+  bet DOWN H=120m  all 50.6% (49.0%) n=3679       control 49.0% (48.5%) n=36246     
+      halves 49.9% (47.7%) n=2077 | 51.6% (49.2%) n=1602
+      thirds 49.7% (47.1%) n=1449 | 50.9% (48.2%) n=1267 | 51.7% (48.6%) n=963
+
+── mode all · W 120m · N 10 · 995 signals ──
+  bet UP   H= 30m  all 51.5% (47.1%) n=489        control 53.8% (52.4%) n=4876      
+      halves 49.2% (44.2%) n=376 | 59.3% (50.1%) n=113
+      thirds 48.3% (43.0%) n=327 | 52.8% (42.5%) n=89 | 64.4% (52.9%) n=73
+  bet UP   H= 60m  all 51.7% (47.3%) n=489        control 54.2% (52.8%) n=4876      
+      halves 50.3% (45.2%) n=376 | 56.6% (47.4%) n=113
+      thirds 50.8% (45.4%) n=327 | 56.2% (45.8%) n=89 | 50.7% (39.5%) n=73
+  bet UP   H=120m  all 51.9% (47.5%) n=489        control 52.2% (50.8%) n=4876      
+      halves 50.0% (45.0%) n=376 | 58.4% (49.2%) n=113
+      thirds 51.4% (46.0%) n=327 | 51.7% (41.5%) n=89 | 54.8% (43.4%) n=73
+  bet DOWN H= 30m  all 44.3% (40.0%) n=506        control 51.5% (50.1%) n=5018      
+      halves 44.5% (39.6%) n=382 | 43.5% (35.1%) n=124
+      thirds 45.1% (39.7%) n=308 | 44.2% (35.4%) n=113 | 41.2% (31.3%) n=85
+  bet DOWN H= 60m  all 44.7% (40.4%) n=506        control 48.8% (47.5%) n=5018      
+      halves 45.8% (40.9%) n=382 | 41.1% (32.9%) n=124
+      thirds 45.1% (39.7%) n=308 | 46.0% (37.1%) n=113 | 41.2% (31.3%) n=85
+  bet DOWN H=120m  all 48.8% (44.5%) n=506        control 50.0% (48.6%) n=5018      
+      halves 50.5% (45.5%) n=382 | 43.5% (35.1%) n=124
+      thirds 47.4% (41.9%) n=308 | 50.4% (41.4%) n=113 | 51.8% (41.3%) n=85
+
+── mode all · W 120m · N 20 · 0 signals ──
+  bet UP   H= 30m  all —                          control —                         
+      halves — | —
+      thirds — | — | —
+  bet UP   H= 60m  all —                          control —                         
+      halves — | —
+      thirds — | — | —
+  bet UP   H=120m  all —                          control —                         
+      halves — | —
+      thirds — | — | —
+  bet DOWN H= 30m  all —                          control —                         
+      halves — | —
+      thirds — | — | —
+  bet DOWN H= 60m  all —                          control —                         
+      halves — | —
+      thirds — | — | —
+  bet DOWN H=120m  all —                          control —                         
+      halves — | —
+      thirds — | — | —
+
+Cells clearing breakeven at the 95% floor in both halves AND every third: none
+═══════════════════════════════════

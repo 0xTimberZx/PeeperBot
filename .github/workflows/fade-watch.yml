@@ -178,6 +178,9 @@ jobs:
           # Encrypts the direct-message subscriber list (data/fade-subscribers.enc.json).
           # Unset = alerts go to the owner chat only. Never change it once set, or the list can't be read.
           SUBSCRIBER_KEY: ${{ secrets.SUBSCRIBER_KEY }}
+          # Hourly Deribit BTC option-positioning snapshots (data/deribit-oi.jsonl) for a later
+          # pin test. Logging only, never alerts. Set the DERIBIT_LOG variable to "off" to stop.
+          DERIBIT_LOG: ${{ vars.DERIBIT_LOG }}
           FADE_TARGETS: ${{ vars.FADE_TARGETS }}
           FADE_LEAD_MOVE_PCT: ${{ vars.FADE_LEAD_MOVE_PCT }}
           FADE_OWN_MOVE_PCT: ${{ vars.FADE_OWN_MOVE_PCT }}

@@ -41,12 +41,15 @@ import { FadeWatcher, FadeJournal, SKIPPED_NOT_NEAR_LOW, TOP_OF_RANGE, confirmJo
 import { AaveHealthMonitor, aaveConfigFrom } from "./watch/aaveHealthRun.js";
 import { FadeOutcomeLog, TelegramInbox, callKey, formatRecord, latestOutcomes, withAutoMissed, yourRecord } from "./watch/fadeReplies.js";
 import { SubscriberStore } from "./watch/subscribers.js";
+import { DeribitOiLogger, snapshotSummary } from "./feed/deribitOptions.js";
 import { ImbalanceWatcher, imbalanceConfigFromEnv } from "./watch/imbalanceWatch.js";
 import { describeGap, describeStats, fmtPrice } from "./analysis/imbalance.js";
 import { analyzeBand, formatBand, DEFAULT_BAND_PARAMS, type BandParams } from "./analysis/band.js";
 import { upDownTrades, upDownStats, formatUpDown, thirdsOf, DEFAULT_UPDOWN_PARAMS } from "./analysis/updown.js";
 import { vaTrades, formatVa, DEFAULT_VA_PARAMS } from "./analysis/vaBreakout.js";
-import { scoreBets, burstSignals, activeBursts, CONTROL_K, bars5, burstTrades, evaluateCell, formatBursts, isShort, HOLDS, type BurstBet, type BurstParams, type CellResult } from "./analysis/speedBursts.js";
+import { scoreBets, CONTROL_K, bars5, formatBursts, isShort, HOLDS, runBurstGrid, GRID_WINDOWS_MIN, GRID_MIN_LOSERS, type BurstBet } from "./analysis/speedBursts.js";
+import { roundsToBets, summarizeRounds } from "./analysis/pancakeBursts.js";
+import { syncRounds, BSC_RPC, PANCAKE_PREDICTION_BTC, type RoundsCache } from "./feed/pancakePrediction.js";
 import { syncSpeedBets, countChained, fillCollateral, isStableBet, STABLES, ARBITRUM_RPC, SPEED_MARKETS_AMM, CHAINED_SPEED_MARKETS_AMM, DEFAULT_FROM_BLOCK, type SpeedCache } from "./feed/speedMarkets.js";
 import { spamEvents, scoreSpam, formatSpamRows, followStats, formatFollowStats, DEFAULT_SPAM_PARAMS, type SpamParams } from "./analysis/speedSpam.js";
 import { SpeedSpamWatcher } from "./watch/speedSpamWatch.js";
@@ -842,6 +845,10 @@ async function cmdFadeWatch(flags: Map<string, string>): Promise<void> {
     const p = (x: number): string => `${(x * 100).toFixed(1)}%`;
     console.log(`\n═══════ Fade alerts — live record ═══════`);
     {
+      const d = snapshotSummary(process.env.DERIBIT_LOG_PATH ?? "./data/deribit-oi.jsonl");
+      if (d.n > 0) console.log(`Deribit option snapshots (for the pin test): ${d.n} since ${new Date(d.first!).toISOString().slice(0, 16)}Z`);
+    }
+    {
       const k = process.env.SUBSCRIBER_KEY?.trim();
       if (k) {
         try {
@@ -1008,6 +1015,11 @@ async function cmdFadeWatch(flags: Map<string, string>): Promise<void> {
   }
   console.log(`[fadewatch] direct-message subscribers: ${subscribers === null ? "off (set SUBSCRIBER_KEY to turn on)" : subscribers.list().length}`);
   const watcher = new FadeWatcher(watchCfg, dispatcher, undefined, inbox, imbalance, subscribers);
+  // Hourly Deribit option-positioning snapshots for a later pin test. Logging only. DERIBIT_LOG=off stops it.
+  if ((process.env.DERIBIT_LOG ?? "on").toLowerCase() !== "off" && flags.get("report") !== "true" && flags.get("review") !== "true") {
+    const oi = new DeribitOiLogger(process.env.DERIBIT_LOG_PATH ?? "./data/deribit-oi.jsonl");
+    watcher.addSideTask((now) => oi.maybeSnapshot(now));
+  }
   // The bot's command menu in Telegram. Best-effort: never blocks the watch.
   if (inbox !== null && flags.get("report") !== "true" && flags.get("review") !== "true") {
     await inbox
@@ -1426,18 +1438,69 @@ async function cmdSpeedBursts(flags: Map<string, string>): Promise<void> {
     const n = await countChained(DEFAULT_FROM_BLOCK, cache.toBlock);
     lines.push(`chained (multi-leg) bets on ChainedSpeedMarketsAMM ${CHAINED_SPEED_MARKETS_AMM}: ${n} (all assets), left out: legs mix directions`);
   }
-  const b5 = bars5(c5);
-  const cells: CellResult[] = [];
-  for (const mode of ["all", "wallet"] as const) {
-    for (const w of [60, 120]) {
-      for (const n of [5, 10, 20]) {
-        const p: BurstParams = { mode, windowMs: w * 60_000, minLosers: n, quietMs: 15 * 60_000 };
-        const trades = burstTrades(burstSignals(scored, p), b5, p.windowMs, HOLDS, CONTROL_K, activeBursts(scored, p));
-        cells.push(evaluateCell(trades, p, start, sliceEnd, breakeven));
-      }
-    }
-  }
+  const cells = runBurstGrid(scored, bars5(c5), start, sliceEnd, breakeven);
   console.log(formatBursts(cells, { title: `Speed Markets losing bursts → bet the retrace · ${asset} · Arbitrum`, be: breakeven, lines }));
+}
+
+/**
+ * Losing bursts on PancakeSwap Prediction (BTCUSD, BNB Chain) → bet the retrace.
+ * Round totals only (each round's UP / DOWN pool, settled by the contract's own
+ * Chainlink prices); no wallets, so only the all-wallets mode runs. Same grid,
+ * scoring, control and slices as speedbursts.
+ *   pancakebursts [--refresh] [--skip-days N] [--days N]
+ */
+async function cmdPancakeBursts(flags: Map<string, string>): Promise<void> {
+  const cfg = loadConfig();
+  const breakeven = 1 / cfg.payout;
+  const cachePath = flags.get("cache") ?? "data/pancake-prediction-btc.json";
+  let cache: RoundsCache | null = null;
+  try {
+    cache = JSON.parse(readFileSync(cachePath, "utf8")) as RoundsCache;
+  } catch {
+    cache = null;
+  }
+  if (cache === null || flags.get("refresh") === "true") {
+    mkdirSync(dirname(cachePath), { recursive: true });
+    cache = await syncRounds(
+      cache,
+      (m) => console.error(`[pancakebursts] ${m}`),
+      (c) => writeFileSync(cachePath, JSON.stringify(c))
+    );
+    writeFileSync(cachePath, JSON.stringify(cache));
+  }
+  const end = Date.now() - Number(flags.get("skip-days") ?? 0) * 86_400_000;
+  const days = flags.get("days") !== undefined ? Number(flags.get("days")) : null;
+  const rounds = cache.rounds.filter((r) => r.closeAt <= end && (days === null || r.startAt >= end - days * 86_400_000));
+  if (rounds.length === 0) throw new Error("no rounds in range");
+  const scored = roundsToBets(rounds);
+  const sum = summarizeRounds(rounds);
+  const start = Math.floor(rounds[0]!.startAt / 86_400_000) * 86_400_000;
+  const last = rounds[rounds.length - 1]!.closeAt;
+  const sliceEnd = Math.min(end, Math.ceil(last / 86_400_000) * 86_400_000 + 3_600_000);
+  const symbol = "BTCUSDT";
+  const tail = Math.min(Date.now(), last + (Math.max(...HOLDS) + 180) * 60_000);
+  console.error(`[pancakebursts] ${rounds.length} rounds; fetching 5m ${symbol} bars…`);
+  const c5 = await fetchSpan(symbol, "5m", start - 300 * 60_000, tail, `data/candles-${symbol}-5m.json`);
+  const iso = (t: number): string => new Date(t).toISOString().slice(0, 16).replace("T", " ");
+  const feed = process.env.FEED_SOURCE ?? "binance";
+  const lines = [
+    `source: BNB Chain contract state via ${BSC_RPC}, PancakeSwap Prediction BTCUSD ${PANCAKE_PREDICTION_BTC}, rounds(epoch) for epochs ${rounds[0]!.epoch}–${rounds[rounds.length - 1]!.epoch}`,
+    `        address from PancakeSwap's docs (docs.pancake.xyz, Prediction FAQ, "What's the Pancake Prediction contract address?", BNB Chain BTCUSD)`,
+    `rounds: ${sum.rounds} five-minute rounds · ${iso(rounds[0]!.startAt)} → ${iso(last)} UTC · ${sum.funded} with any money (${((sum.funded / sum.rounds) * 100).toFixed(1)}%)`,
+    `        settled by the contract's Chainlink lock/close prices: ${sum.house} ties (house takes the pot), ${sum.void} cancelled (left out)`,
+    `        paid-out pool matches the price outcome in ${sum.payoutAgrees} of ${sum.payoutChecked} funded rounds with a payout`,
+    `        pot per funded round (BNB): median ${sum.potMedian.toFixed(4)}, 95th pct ${sum.pot95.toFixed(4)}, max ${sum.potMax.toFixed(4)}`,
+    `entries: one per round side with money (all bettors of that side together, placed at lock, settling at close) · UP ${sum.upPools} · DOWN ${sum.downPools} · lost ${sum.lostPools}`,
+    `        individual bets, bet counts and wallets are not in contract state (they exist only as event logs, which keyless RPCs won't serve for old blocks):`,
+    `        "N losers within W" = N rounds within W where that side's money lost; the single-wallet mode cannot run`,
+    `prices for the bet: ${symbol} from FEED_SOURCE=${feed}, ${c5.length} × 5m bars`,
+    `grid (fixed in advance): all bettors × W ${GRID_WINDOWS_MIN.join("/")}m × N ${GRID_MIN_LOSERS.join("/")}; quiet 15m; holds ${HOLDS.join("/")}m`,
+    `        a signal comes 15m after the side's last entry, so W 60m spans at most 11 settled rounds of that side (N 20 cannot fire) and W 120m at most 23`,
+    `control: up to ${CONTROL_K} nearest bars with a same-sign W-move 0.8–1.25× the signal's and no burst; controls overlap, so their floor is optimistic`,
+    `halves/thirds: equal calendar slices of ${iso(start)} → ${iso(sliceEnd)}`,
+  ];
+  const cells = runBurstGrid(scored, bars5(c5), start, sliceEnd, breakeven, ["all"]);
+  console.log(formatBursts(cells, { title: "PancakeSwap Prediction losing bursts → bet the retrace · BTC · BNB Chain", be: breakeven, lines }));
 }
 
 /**
@@ -1898,6 +1961,9 @@ async function main(): Promise<void> {
       break;
     case "speedbursts":
       await cmdSpeedBursts(flags);
+      break;
+    case "pancakebursts":
+      await cmdPancakeBursts(flags);
       break;
     case "pivotfollow":
       await cmdPivotFollow(flags);
