@@ -129,3 +129,33 @@ describe("changing leverage on an open position", () => {
     expect(JSON.parse(readFileSync(path, "utf8"))[0]).toMatchObject({ leverage: 40 });
   });
 });
+
+describe("cover idea for high-leverage positions", () => {
+  it("warns at 20/50/80% from 80x up, and suggests a cover bet only while no timed bet is open", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "poscover-")), "positions.json");
+    let bars: Candle[] = [bar(0, 100_000)];
+    const book = new PositionBook(path, async () => bars);
+    expect(await book.handle("btc 100x long", 1, T0)).toMatch(/99,000[\s\S]*20%, halfway and at 80%/);
+    bars = [bar(1, 99_750, 99_750, 99_750)]; // 25% of the way to 99,000
+    const a = await book.check(T0 + 2 * MIN);
+    expect(a).toHaveLength(1);
+    expect(a[0]!.text).toMatch(/25% of the way[\s\S]*DOWN bet of 1–4h from 99,750[\s\S]*Untested/);
+    bars = [bar(2, 99_700, 99_700, 99_700)]; // still under 50%: nothing new
+    expect(await book.check(T0 + 3 * MIN)).toEqual([]);
+    // A timed bet is now open: warnings keep coming, the cover idea stops.
+    expect(await book.handle("down 2h", 2, T0 + 3 * MIN)).toContain("Logged");
+    bars = [bar(3, 99_450, 99_450, 99_450)]; // 55%
+    const b = await book.check(T0 + 4 * MIN);
+    expect(b.map((m) => m.text).join("\n")).toMatch(/55% of the way/);
+    expect(b.map((m) => m.text).join("\n")).not.toContain("cover");
+  });
+
+  it("keeps 20% quiet below 80x", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "poscover2-")), "positions.json");
+    let bars: Candle[] = [bar(0, 100_000)];
+    const book = new PositionBook(path, async () => bars);
+    expect(await book.handle("btc 40x short", 1, T0)).toMatch(/at halfway and at 80%/);
+    bars = [bar(1, 100_750, 100_750, 100_750)]; // 30% of the way to 102,500
+    expect(await book.check(T0 + 2 * MIN)).toEqual([]);
+  });
+});
