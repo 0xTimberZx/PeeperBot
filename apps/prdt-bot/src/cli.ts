@@ -47,6 +47,9 @@ import { describeGap, describeStats, fmtPrice } from "./analysis/imbalance.js";
 import { analyzeBand, formatBand, DEFAULT_BAND_PARAMS, type BandParams } from "./analysis/band.js";
 import { upDownTrades, upDownStats, formatUpDown, thirdsOf, DEFAULT_UPDOWN_PARAMS } from "./analysis/updown.js";
 import { vaTrades, formatVa, DEFAULT_VA_PARAMS } from "./analysis/vaBreakout.js";
+import { formatHedge, DEFAULT_HEDGE_PARAMS, HEDGE_SIZES, LEVERAGES, type HedgeTrade } from "./analysis/hedge.js";
+import { findFadeEvents } from "./analysis/fade.js";
+import { alignSeries } from "./analysis/leadLag.js";
 import { scoreBets, CONTROL_K, bars5, formatBursts, isShort, HOLDS, runBurstGrid, GRID_WINDOWS_MIN, GRID_MIN_LOSERS, type BurstBet } from "./analysis/speedBursts.js";
 import { roundsToBets, summarizeRounds } from "./analysis/pancakeBursts.js";
 import { syncRounds, BSC_RPC, PANCAKE_PREDICTION_BTC, type RoundsCache } from "./feed/pancakePrediction.js";
@@ -1315,6 +1318,101 @@ async function cmdVaBreak(flags: Map<string, string>): Promise<void> {
 }
 
 /**
+ * Perp hedge on fade calls: every fade call (default fade params) also opens a
+ * perp of h × stake notional at leverage L the OTHER way, closed at expiry.
+ * 1m bars over each hold (cached in data/) decide liquidations. Research only.
+ *   hedge [--days 540] [--skip-days N] [--target BTCUSDT,ETHUSDT] [--h 0,0.25,0.5,1,2,5]
+ *         [--lev 5,10,25,50,100,400] [--fee 0.05] [--mm 0.5]
+ */
+async function cmdHedge(flags: Map<string, string>): Promise<void> {
+  const cfg = loadConfig();
+  const lead = (flags.get("lead") ?? cfg.signalSymbol ?? "COREUSDT").toUpperCase();
+  const targets = (flags.get("target") ?? "BTCUSDT,ETHUSDT").toUpperCase().split(",").filter((x) => x.length > 0);
+  const days = Number(flags.get("days") ?? 540);
+  const skipDays = Number(flags.get("skip-days") ?? 0);
+  const count = Math.ceil((days * 1440) / 5);
+  const end = Date.now() - skipDays * 86_400_000;
+  const list = (k: string, d: number[]): number[] => (flags.get(k) === undefined ? d : flags.get(k)!.split(",").map(Number).filter((x) => Number.isFinite(x) && x >= 0));
+  const sizes = list("h", HEDGE_SIZES);
+  const levs = list("lev", LEVERAGES).filter((x) => x > 0);
+  const params = {
+    ...DEFAULT_HEDGE_PARAMS,
+    payout: cfg.payout,
+    feeRate: Number(flags.get("fee") ?? DEFAULT_HEDGE_PARAMS.feeRate * 100) / 100,
+    maintenance: Number(flags.get("mm") ?? DEFAULT_HEDGE_PARAMS.maintenance * 100) / 100,
+  };
+  // 1m paths come from the primary feed only, so one venue prices every path.
+  const pathSource = (process.env.FEED_SOURCE ?? "okx").trim().toLowerCase();
+  const fade = DEFAULT_FADE_PARAMS;
+  const holdMs = fade.holdBars * 5 * 60_000;
+
+  console.error(`[hedge] fetching ${count} × 5m bars each for ${[lead, ...targets].join(", ")}…`);
+  const series: Candle[][] = [];
+  for (const symbol of [lead, ...targets]) series.push(await fetchHistory({ symbol, interval: "5m", count, endTime: end }));
+  const [leadCandles, ...targetCandles] = series;
+
+  for (let k = 0; k < targets.length; k++) {
+    const symbol = targets[k]!;
+    const { lead: l, btc: tgt } = alignSeries(leadCandles!, targetCandles[k]!);
+    const events = findFadeEvents(l, tgt, fade);
+    const closeAt = new Map<number, number>();
+    for (const c of tgt) closeAt.set(c.closeTime, c.close);
+
+    // 1m path cache: entry time → 1m bars of the hold.
+    const cachePath = `data/hedge-paths-${symbol}-${pathSource}.json`;
+    let cache: Record<string, Candle[]> = {};
+    try {
+      cache = JSON.parse(readFileSync(cachePath, "utf8")) as Record<string, Candle[]>;
+    } catch {
+      cache = {};
+    }
+    const todo = events.filter((e) => cache[String(e.time)] === undefined);
+    console.error(`[hedge] ${symbol}: ${events.length} fade calls, ${todo.length} 1m paths to fetch from ${pathSource}`);
+    const failed: string[] = [];
+    let done = 0;
+    const worker = async (): Promise<void> => {
+      for (let e = todo.shift(); e !== undefined; e = todo.shift()) {
+        const t0 = e.time + 1;
+        let bars: Candle[] | null = null;
+        for (let attempt = 0; attempt < 3 && bars === null; attempt++) {
+          try {
+            bars = (await fetchHistory({ symbol, interval: "1m", count: 30, endTime: t0 + holdMs - 60_000, sources: [pathSource] })).filter(
+              (c) => c.openTime >= t0 && c.openTime < t0 + holdMs
+            );
+          } catch (err) {
+            if (attempt === 2) failed.push(`${new Date(e.time).toISOString()}: ${(err as Error).message}`);
+            await new Promise((r) => setTimeout(r, 1500));
+          }
+        }
+        if (bars !== null) cache[String(e.time)] = bars;
+        if (++done % 200 === 0) {
+          console.error(`[hedge] ${symbol}: ${done} paths fetched`);
+          mkdirSync(dirname(cachePath), { recursive: true });
+          writeFileSync(cachePath, JSON.stringify(cache));
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: 4 }, worker));
+    mkdirSync(dirname(cachePath), { recursive: true });
+    writeFileSync(cachePath, JSON.stringify(cache));
+    if (failed.length > 0) {
+      throw new Error(`[hedge] ${symbol}: ${failed.length} 1m path(s) could not be fetched from ${pathSource} — stopping rather than guessing. First: ${failed[0]}`);
+    }
+
+    let missingPaths = 0;
+    const trades: HedgeTrade[] = events.map((e) => {
+      const entry = closeAt.get(e.time)!;
+      const path = cache[String(e.time)] ?? [];
+      if (path.length < fade.holdBars * 5) missingPaths++;
+      return { time: e.time, bet: e.bet, won: e.won, entry, exit: entry * (1 + e.holdPct), path };
+    });
+    const from = tgt[0]?.openTime ?? 0;
+    const to = tgt[tgt.length - 1]?.closeTime ?? end;
+    console.log("\n" + formatHedge(`${lead} fade → ${symbol}`, trades, { from, to }, { params, sizes, levs, missingPaths }));
+  }
+}
+
+/**
  * Candles covering [from, to], fetched as 30-day chunks a few at a time (long
  * 1m histories are thousands of pages), merged and cached in `cachePath`.
  * A cache that already covers the span is reused as is.
@@ -1956,6 +2054,9 @@ async function main(): Promise<void> {
     case "vabreak":
       await cmdVaBreak(flags);
       break;
+    case "hedge":
+      await cmdHedge(flags);
+      break;
     case "speedspam":
       await cmdSpeedSpam(flags);
       break;
@@ -2018,6 +2119,8 @@ async function main(): Promise<void> {
           `  peeperbot fade      [--lead COREUSDT] [--target BTCUSDT,ETHUSDT] [--days 180] [--side dump|pump|both]\n` +
           `                     #   [--window 30] [--hold 30] [--lead-move 1.5] [--own-move 0.15] [--skip-days 0] [--invert-lead]\n` +
           `                     # backtest: lead + major dumped together → bet the major bounces\n` +
+          `  peeperbot hedge     [--days 540] [--skip-days N] [--target BTCUSDT,ETHUSDT] [--h 0,0.25,0.5,1,2,5] [--lev 5,10,25,50,100,400]\n` +
+          `                     # research: a leveraged perp opposite each fade call, closed at expiry — does it help?\n` +
           `  peeperbot band     [--days 540] [--prox 0.2] [--tol 0.2] [--hours 24] [--hold 30]\n` +
           `                     # does the closer, retested 24h band edge pick the trade? (filter on fades + standalone)\n` +
           `  peeperbot imbalance [--status | --once | --test] [--target BTCUSDT,ETHUSDT]\n` +
