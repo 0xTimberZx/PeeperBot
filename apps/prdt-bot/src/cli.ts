@@ -41,7 +41,7 @@ import { FadeWatcher, FadeJournal, SKIPPED_NOT_NEAR_LOW, TOP_OF_RANGE, confirmJo
 import { AaveHealthMonitor, aaveConfigFrom } from "./watch/aaveHealthRun.js";
 import { FadeOutcomeLog, TelegramInbox, callKey, formatRecord, latestOutcomes, withAutoMissed, yourRecord } from "./watch/fadeReplies.js";
 import { SubscriberStore } from "./watch/subscribers.js";
-import { DeribitOiLogger, snapshotSummary } from "./feed/deribitOptions.js";
+import { DeribitDailyNote, DeribitOiLogger, snapshotSummary } from "./feed/deribitOptions.js";
 import { ImbalanceWatcher, imbalanceConfigFromEnv } from "./watch/imbalanceWatch.js";
 import { describeGap, describeStats, fmtPrice } from "./analysis/imbalance.js";
 import { analyzeBand, formatBand, DEFAULT_BAND_PARAMS, type BandParams } from "./analysis/band.js";
@@ -50,6 +50,7 @@ import { vaTrades, formatVa, DEFAULT_VA_PARAMS } from "./analysis/vaBreakout.js"
 import { formatHedge, DEFAULT_HEDGE_PARAMS, HEDGE_SIZES, LEVERAGES, type HedgeTrade } from "./analysis/hedge.js";
 import { findFadeEvents } from "./analysis/fade.js";
 import { buildPairs, clockCalls, formatMiddle, type Call } from "./analysis/middle.js";
+import { analyzePostExpiry, formatPostExpiry, parseAlertLog, dedupeAlerts, type LiveAlert } from "./analysis/postExpiry.js";
 import { alignSeries } from "./analysis/leadLag.js";
 import { scoreBets, CONTROL_K, bars5, formatBursts, isShort, HOLDS, runBurstGrid, GRID_WINDOWS_MIN, GRID_MIN_LOSERS, type BurstBet } from "./analysis/speedBursts.js";
 import { roundsToBets, summarizeRounds } from "./analysis/pancakeBursts.js";
@@ -92,7 +93,7 @@ import {
   type ProfitGuardState,
   type Side as PosSide,
 } from "./watch/positionWatch.js";
-import { access, readFile } from "node:fs/promises";
+import { access, readFile, readdir } from "node:fs/promises";
 import { constants as fsConstants, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1023,6 +1024,16 @@ async function cmdFadeWatch(flags: Map<string, string>): Promise<void> {
   if ((process.env.DERIBIT_LOG ?? "on").toLowerCase() !== "off" && flags.get("report") !== "true" && flags.get("review") !== "true") {
     const oi = new DeribitOiLogger(process.env.DERIBIT_LOG_PATH ?? "./data/deribit-oi.jsonl");
     watcher.addSideTask((now) => oi.maybeSnapshot(now));
+    // A short daily note to the owner (~06:00 UTC, before the 08:00 expiry). DERIBIT_NOTE=off stops it.
+    if ((process.env.DERIBIT_NOTE ?? "on").toLowerCase() !== "off") {
+      const note = new DeribitDailyNote("./data/deribit-note.json", async (text) => {
+        await dispatcher.dispatch({
+          symbol: "BTCUSDT", timeframeMin: 0, direction: "UP", confidence: 0, entryPrice: 0,
+          reason: text, strategy: "deribit-note", live: false, ts: Date.now(), kind: "info",
+        });
+      });
+      watcher.addSideTask((now) => note.maybeSend(now, oi.latest));
+    }
   }
   // The bot's command menu in Telegram. Best-effort: never blocks the watch.
   if (inbox !== null && flags.get("report") !== "true" && flags.get("review") !== "true") {
@@ -1465,6 +1476,62 @@ async function cmdMiddle(flags: Map<string, string>): Promise<void> {
       const { pairs, skipped } = buildPairs(closeAt, set.calls);
       console.log("\n" + formatMiddle(pairs, { label: set.label, from: start, to: end, skipped, refPrice }));
     }
+  }
+}
+
+/**
+ * After-expiry check: does price run the bet's way right after a 30m call
+ * settles, beyond what random windows at the same clock time do? Research only.
+ * Backtest calls = the live fade rule (default fade params) on BTC/ETH; with
+ * --logs DIR it reads the live alerts from saved fade-watch job logs instead.
+ *   postexpiry [--days 540] [--skip-days N] [--target BTCUSDT,ETHUSDT] [--logs DIR]
+ */
+async function cmdPostExpiry(flags: Map<string, string>): Promise<void> {
+  const cfg = loadConfig();
+  const breakeven = 1 / cfg.payout;
+  const targets = (flags.get("target") ?? "BTCUSDT,ETHUSDT").toUpperCase().split(",").filter((x) => x.length > 0);
+  const feed = process.env.FEED_SOURCE ?? "binance";
+  const logsDir = flags.get("logs");
+  const day = (t: number): string => new Date(t).toISOString().slice(0, 10);
+
+  if (logsDir !== undefined) {
+    const files = (await readdir(logsDir)).filter((f) => f.endsWith(".txt"));
+    let alerts: LiveAlert[] = [];
+    for (const f of files) alerts.push(...parseAlertLog(await readFile(`${logsDir}/${f}`, "utf8")));
+    alerts = dedupeAlerts(alerts);
+    if (alerts.length === 0) throw new Error(`no fade alerts found in ${files.length} log file(s) under ${logsDir}`);
+    const first = alerts[0]!.time;
+    const last = alerts[alerts.length - 1]!.time;
+    console.log(`live fade alerts from ${files.length} fade-watch job logs: ${alerts.length} calls · ${day(first)} → ${day(last)} · prices FEED_SOURCE=${feed} 5m`);
+    // Baseline needs history either side; take 30 days before the first call.
+    const from = first - 30 * 86_400_000;
+    const end = Math.min(Date.now(), last + 2 * 3_600_000);
+    const count = Math.ceil((end - from) / 300_000) + 1;
+    for (const symbol of [...new Set(alerts.map((a) => a.symbol))].filter((s) => targets.includes(s))) {
+      const mine = alerts.filter((a) => a.symbol === symbol);
+      console.error(`[postexpiry] fetching ${count} × 5m bars for ${symbol}…`);
+      const candles = await fetchHistory({ symbol, interval: "5m", count, endTime: end });
+      const r = analyzePostExpiry(mine, candles, cfg.payout);
+      console.log("\n" + formatPostExpiry(`LIVE fade alerts → ${symbol}`, r, { breakeven, period: `calls ${day(first)} → ${day(last)} · baseline windows ${day(candles[0]?.openTime ?? from)} → ${day(end)}` }));
+    }
+    return;
+  }
+
+  const lead = (flags.get("lead") ?? cfg.signalSymbol ?? "COREUSDT").toUpperCase();
+  const days = Number(flags.get("days") ?? 540);
+  const skipDays = Number(flags.get("skip-days") ?? 0);
+  const count = Math.ceil((days * 1440) / 5);
+  const end = Date.now() - skipDays * 86_400_000;
+  console.error(`[postexpiry] fetching ${count} × 5m bars each for ${[lead, ...targets].join(", ")}…`);
+  const series: Candle[][] = [];
+  for (const symbol of [lead, ...targets]) series.push(await fetchHistory({ symbol, interval: "5m", count, endTime: end }));
+  const [leadCandles, ...targetCandles] = series;
+  for (let k = 0; k < targets.length; k++) {
+    const { lead: l, btc: tgt } = alignSeries(leadCandles!, targetCandles[k]!);
+    const events = findFadeEvents(l, tgt, DEFAULT_FADE_PARAMS);
+    const r = analyzePostExpiry(events.map((e) => ({ time: e.time, bet: e.bet })), tgt, cfg.payout);
+    const period = `period ${day(tgt[0]?.openTime ?? 0)} → ${day(tgt[tgt.length - 1]?.closeTime ?? end)} (UTC) · ${tgt.length} aligned 5m bars · prices FEED_SOURCE=${feed}`;
+    console.log("\n" + formatPostExpiry(`${lead} fade backtest → ${targets[k]}`, r, { breakeven, period }));
   }
 }
 
@@ -2110,6 +2177,9 @@ async function main(): Promise<void> {
     case "vabreak":
       await cmdVaBreak(flags);
       break;
+    case "postexpiry":
+      await cmdPostExpiry(flags);
+      break;
     case "hedge":
       await cmdHedge(flags);
       break;
@@ -2179,6 +2249,7 @@ async function main(): Promise<void> {
           `                     #   [--window 30] [--hold 30] [--lead-move 1.5] [--own-move 0.15] [--skip-days 0] [--invert-lead]\n` +
           `                     # backtest: lead + major dumped together → bet the major bounces\n` +
           `  peeperbot middle    [--days 540] [--skip-days N] [--target BTCUSDT,ETHUSDT] [--entries fade,clock]\n` +
+          `  peeperbot postexpiry [--days 540] [--skip-days N] [--target BTCUSDT,ETHUSDT] [--logs DIR]\n` +
           `  peeperbot hedge     [--days 540] [--skip-days N] [--target BTCUSDT,ETHUSDT] [--h 0,0.25,0.5,1,2,5] [--lev 5,10,25,50,100,400]\n` +
           `                     # research: a leveraged perp opposite each fade call, closed at expiry — does it help?\n` +
           `  peeperbot band     [--days 540] [--prox 0.2] [--tol 0.2] [--hours 24] [--hold 30]\n` +

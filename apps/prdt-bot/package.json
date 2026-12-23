@@ -31,6 +31,7 @@
     "vabreak": "tsx src/cli.ts vabreak",
     "hedge": "tsx src/cli.ts hedge",
     "middle": "tsx src/cli.ts middle",
+    "postexpiry": "tsx src/cli.ts postexpiry",
     "speedbursts": "tsx src/cli.ts speedbursts",
     "pancakebursts": "tsx src/cli.ts pancakebursts",
     "speedspam": "tsx src/cli.ts speedspam",

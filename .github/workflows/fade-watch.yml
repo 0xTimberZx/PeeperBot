@@ -181,6 +181,8 @@ jobs:
           # Hourly Deribit BTC option-positioning snapshots (data/deribit-oi.jsonl) for a later
           # pin test. Logging only, never alerts. Set the DERIBIT_LOG variable to "off" to stop.
           DERIBIT_LOG: ${{ vars.DERIBIT_LOG }}
+          # A daily note to the owner at ~06:00 UTC with that day's 08:00 expiry positioning. "off" stops it.
+          DERIBIT_NOTE: ${{ vars.DERIBIT_NOTE }}
           FADE_TARGETS: ${{ vars.FADE_TARGETS }}
           FADE_LEAD_MOVE_PCT: ${{ vars.FADE_LEAD_MOVE_PCT }}
           FADE_OWN_MOVE_PCT: ${{ vars.FADE_OWN_MOVE_PCT }}
@@ -237,6 +239,7 @@ jobs:
           path: |
             apps/prdt-bot/data
             !apps/prdt-bot/data/positions.json
+            !apps/prdt-bot/data/position-gauges.jsonl
           if-no-files-found: ignore
           # A fresh copy every job: keep a few days, not the 90-day default
           # (private repos count artifacts against a 500 MB / 1 GB allowance).

@@ -129,3 +129,99 @@ describe("changing leverage on an open position", () => {
     expect(JSON.parse(readFileSync(path, "utf8"))[0]).toMatchObject({ leverage: 40 });
   });
 });
+
+describe("cover idea for high-leverage positions", () => {
+  it("warns at 20/50/80% from 80x up, and suggests a cover bet only while no timed bet is open", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "poscover-")), "positions.json");
+    let bars: Candle[] = [bar(0, 100_000)];
+    const book = new PositionBook(path, async () => bars);
+    expect(await book.handle("btc 100x long", 1, T0)).toMatch(/99,000[\s\S]*20%, halfway and at 80%/);
+    bars = [bar(1, 99_750, 99_750, 99_750)]; // 25% of the way to 99,000
+    const a = await book.check(T0 + 2 * MIN);
+    expect(a).toHaveLength(1);
+    expect(a[0]!.text).toMatch(/25% of the way[\s\S]*DOWN bet of 1–4h from 99,750[\s\S]*Untested/);
+    bars = [bar(2, 99_700, 99_700, 99_700)]; // still under 50%: nothing new
+    expect(await book.check(T0 + 3 * MIN)).toEqual([]);
+    // A timed bet is now open: warnings keep coming, the cover idea stops.
+    expect(await book.handle("down 2h", 2, T0 + 3 * MIN)).toContain("Logged");
+    bars = [bar(3, 99_450, 99_450, 99_450)]; // 55%
+    const b = await book.check(T0 + 4 * MIN);
+    expect(b.map((m) => m.text).join("\n")).toMatch(/55% of the way/);
+    expect(b.map((m) => m.text).join("\n")).not.toContain("cover");
+  });
+
+  it("keeps 20% quiet below 80x", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "poscover2-")), "positions.json");
+    let bars: Candle[] = [bar(0, 100_000)];
+    const book = new PositionBook(path, async () => bars);
+    expect(await book.handle("btc 40x short", 1, T0)).toMatch(/at halfway and at 80%/);
+    bars = [bar(1, 100_750, 100_750, 100_750)]; // 30% of the way to 102,500
+    expect(await book.check(T0 + 2 * MIN)).toEqual([]);
+  });
+});
+
+describe("re-arming the 20/50/80% warnings", () => {
+  it("fires a warning again after price backs off 10 points below its level", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "posrearm-")), "positions.json");
+    let bars: Candle[] = [bar(0, 100_000)];
+    const book = new PositionBook(path, async () => bars);
+    await book.handle("btc 10x long", 1, T0); // liq 90,000; 50% = 95,000, 80% = 92,000
+    bars = [bar(1, 94_800, 94_800, 94_800)]; // 52%
+    expect((await book.check(T0 + 2 * MIN)).map((m) => m.text).join()).toContain("52% of the way");
+    bars = [bar(2, 95_500, 95_500, 95_500)]; // 45%: not 10 points back yet
+    expect(await book.check(T0 + 3 * MIN)).toEqual([]);
+    bars = [bar(3, 94_900, 94_900, 94_900)]; // 51% again: still armed off, no repeat
+    expect(await book.check(T0 + 4 * MIN)).toEqual([]);
+    bars = [bar(4, 96_100, 96_100, 96_100)]; // 39%: re-armed
+    expect(await book.check(T0 + 5 * MIN)).toEqual([]);
+    bars = [bar(5, 94_700, 94_700, 94_700)]; // 53%: warns again
+    expect((await book.check(T0 + 6 * MIN)).map((m) => m.text).join()).toContain("53% of the way");
+  });
+
+  it("re-arms the 20% warning at 80x+ too", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "posrearm2-")), "positions.json");
+    let bars: Candle[] = [bar(0, 100_000)];
+    const book = new PositionBook(path, async () => bars);
+    await book.handle("btc 100x long", 1, T0); // liq 99,000
+    bars = [bar(1, 99_750, 99_750, 99_750)]; // 25%
+    expect((await book.check(T0 + 2 * MIN))).toHaveLength(1);
+    bars = [bar(2, 99_920, 99_920, 99_920)]; // 8%: re-armed
+    expect(await book.check(T0 + 3 * MIN)).toEqual([]);
+    bars = [bar(3, 99_760, 99_760, 99_760)]; // 24%: warns again
+    expect((await book.check(T0 + 4 * MIN)).map((m) => m.text).join()).toContain("24% of the way");
+  });
+});
+
+describe("survival gauge every 4 hours", () => {
+  it("sends a gauge for 25x+ every 4h, logs it privately, and reports how past ones held up", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "posgauge-"));
+    const path = join(dir, "positions.json");
+    const gauges = join(dir, "position-gauges.jsonl");
+    const start = Date.parse("2026-12-23T00:30:00Z");
+    // Gentle 0.02% wiggles around 100,000.
+    const wiggle = (t0: number, n: number) => Array.from({ length: n }, (_, i) => ({ openTime: t0 + i * MIN, open: 100_000, high: 100_000, low: 100_000, close: 100_000 * (1 + (i % 2 ? 0.0002 : -0.0002)), volume: 1, closeTime: t0 + (i + 1) * MIN - 1 }));
+    let now = start;
+    const book = new PositionBook(path, async (_s, limit) => wiggle(now - limit * MIN, limit), gauges, async (_s, end, limit) => wiggle(end - limit * 5 * MIN, limit));
+    await book.handle("btc 40x short @ 100000", 1, start);
+    now = start + 3 * 3_600_000;
+    expect((await book.check(now)).filter((m) => m.text.includes("Survival gauge"))).toEqual([]); // not 4h yet
+    now = start + 4 * 3_600_000 + MIN;
+    const g = (await book.check(now)).find((m) => m.text.includes("Survival gauge"))!;
+    expect(g.text).toMatch(/BTC SHORT 40x[\s\S]*% chance it isn't reached before 09:00 UTC \(London open at 08:00 UTC/);
+    expect(readFileSync(gauges, "utf8").trim().split("\n")).toHaveLength(1);
+    now += 30 * MIN;
+    expect((await book.check(now)).filter((m) => m.text.includes("Survival gauge"))).toEqual([]); // next one in 4h
+    expect(await book.handle("gauge", 9, now)).toContain("none has reached its end time yet");
+    now = Date.parse("2026-12-23T10:00:00Z");
+    expect(await book.handle("gauge", 10, now)).toMatch(/1 reading\(s\) resolved[\s\S]*actually survived 100%[\s\S]*Too few to judge/);
+  });
+
+  it("stays quiet below 25x", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "posgauge2-"));
+    let bars: Candle[] = [bar(0, 100_000)];
+    const book = new PositionBook(join(dir, "positions.json"), async () => bars, join(dir, "g.jsonl"), async () => bars);
+    await book.handle("btc 10x long", 1, T0);
+    bars = [bar(300, 100_000)];
+    expect((await book.check(T0 + 5 * 3_600_000)).filter((m) => m.text.includes("Survival gauge"))).toEqual([]);
+  });
+});

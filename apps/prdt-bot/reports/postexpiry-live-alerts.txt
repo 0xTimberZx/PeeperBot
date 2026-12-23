@@ -1,0 +1,88 @@
+$ FEED_SOURCE=okx npm run postexpiry -- --logs <dir of fade-watch job logs>
+# Logs: every fade-watch job log the GitHub API returned — 303 logs from 413 runs (2026-11-10 → 2026-12-23; the
+# rest were cancelled while queued or are still running), parsed for 🔔 alert lines.
+# 284 distinct 30m calls (TEST pings dropped). The bot's own journal shows 249: it was reset by cache misses on
+# 2026-11-13, -14 and -23 and only partly rebuilt, so the logs are the fuller record. Entry = alert price;
+# the path is on 5m closes from the alert's 5m close (one alert was 3m54s late; all others ≤120s).
+
+live fade alerts from 303 fade-watch job logs: 284 calls · 2026-11-10 → 2026-12-22 · prices FEED_SOURCE=okx 5m
+
+═══════ Post-expiry · LIVE fade alerts → BTCUSDT ═══════
+calls 2026-11-10 → 2026-12-22 · baseline windows 2026-10-11 → 2026-12-23
+142 calls traced · moves are in the BET's direction (+ = went your way) · 95% intervals
+
+1. The bet (entry → settle) and what came after the settle
+                n  bet 30m            next 15m           next 30m           next 60m           
+  all         142  +0.002% ±0.188%    -0.076% ±0.103%    -0.057% ±0.135%    -0.134% ±0.190%    
+  lost         58  -0.785% ±0.312%    -0.050% ±0.177%    -0.047% ±0.242%    -0.059% ±0.261%    
+  won          84  +0.545% ±0.149%    -0.095% ±0.124%    -0.064% ±0.156%    -0.186% ±0.267%    
+  matched                             -0.013%            -0.018%            -0.035%              (random windows settling at the same hour:minute, bet direction)
+
+2. After the settle: did the next 30m go the bet's way?
+  after a LOST call   37.9% [26.6–50.8] (22/58)   mean -0.047% ±0.242%
+  after a WON call    46.4% [36.2–57.0] (39/84)   mean -0.064% ±0.156%
+  time-matched random 47.2% (slots of lost calls) / 48.4% (won)   mean -0.018% / -0.017%
+  unconditional drift up-share 48.3% [47.6–49.0] (10060/20834)   mean up-move -0.0152% ±0.0065%  (20834 windows)
+  excess over matched, LOST calls: -0.029% ±0.238%   WON calls: -0.047% ±0.154%
+  lost − won, next 30m: +0.017% ±0.288%
+
+3. Size: mean |move|
+  all   bet window 0.643%   next 30m 0.556%   matched random next 30m 0.300%   excess +0.256% ±0.098%
+  lost  bet window 0.785%   next 30m 0.607%   matched random next 30m 0.303%   excess +0.304% ±0.182%
+  won   bet window 0.545%   next 30m 0.521%   matched random next 30m 0.299%   excess +0.223% ±0.107%
+  all windows, any time: next 30m |move| 0.290%
+
+4. Clock: is post-settle movement bigger at these times — for the calls AND for random windows?
+                                           calls  |next 30m| random |30m| lost→went on                excess (lost)
+  settle on :00/:30                           18  0.535%     0.285%       42.9% [15.8–75.0] (3/7)     +0.000% ±0.454%
+  not settle on :00/:30                      124  0.559%     0.291%       37.3% [25.3–51.0] (19/51)   -0.033% ±0.265%
+  settle at/≤30m before 00/08/16 UTC          18  0.615%     0.283%       16.7% [3.0–56.4] (1/6)      -0.362% ±0.340%
+  not settle at/≤30m before 00/08/16 UTC     124  0.548%     0.291%       40.4% [28.2–53.9] (21/52)   +0.009% ±0.262%
+  settle 13:30–14:30 UTC                       6  0.750%     0.448%       100.0% [34.2–100.0] (2/2)   +0.329% ±0.474%
+  not settle 13:30–14:30 UTC                 136  0.548%     0.283%       35.7% [24.5–48.8] (20/56)   -0.042% ±0.246%
+
+5. Same calls held 60m instead of 30m (PRDT 1.90×, breakeven 52.6%, flat = loss)
+  30m bet: win 59.2% [50.9–66.9] (84/142)   EV +12.4% per stake
+  60m bet: win 44.4% [36.4–52.6] (63/142)   EV -15.7% per stake
+  lost at 30m but would have won at 60m: 5   won at 30m but would have lost at 60m: 26
+═══════════════════════════════════
+
+═══════ Post-expiry · LIVE fade alerts → ETHUSDT ═══════
+calls 2026-11-10 → 2026-12-22 · baseline windows 2026-10-11 → 2026-12-23
+142 calls traced · moves are in the BET's direction (+ = went your way) · 95% intervals
+
+1. The bet (entry → settle) and what came after the settle
+                n  bet 30m            next 15m           next 30m           next 60m           
+  all         142  -0.011% ±0.172%    -0.072% ±0.098%    -0.034% ±0.129%    -0.096% ±0.225%    
+  lost         60  -0.795% ±0.259%    -0.029% ±0.191%    -0.021% ±0.239%    -0.096% ±0.382%    
+  won          82  +0.563% ±0.128%    -0.103% ±0.097%    -0.043% ±0.141%    -0.096% ±0.272%    
+  matched                             -0.006%            -0.011%            -0.023%              (random windows settling at the same hour:minute, bet direction)
+
+2. After the settle: did the next 30m go the bet's way?
+  after a LOST call   46.7% [34.6–59.1] (28/60)   mean -0.021% ±0.239%
+  after a WON call    46.3% [36.0–57.1] (38/82)   mean -0.043% ±0.141%
+  time-matched random 49.6% (slots of lost calls) / 49.1% (won)   mean -0.011% / -0.012%
+  unconditional drift up-share 48.9% [48.2–49.6] (10184/20834)   mean up-move -0.0132% ±0.0073%  (20834 windows)
+  excess over matched, LOST calls: -0.010% ±0.236%   WON calls: -0.031% ±0.139%
+  lost − won, next 30m: +0.022% ±0.277%
+
+3. Size: mean |move|
+  all   bet window 0.661%   next 30m 0.533%   matched random next 30m 0.342%   excess +0.191% ±0.094%
+  lost  bet window 0.795%   next 30m 0.625%   matched random next 30m 0.339%   excess +0.286% ±0.178%
+  won   bet window 0.563%   next 30m 0.465%   matched random next 30m 0.344%   excess +0.122% ±0.097%
+  all windows, any time: next 30m |move| 0.330%
+
+4. Clock: is post-settle movement bigger at these times — for the calls AND for random windows?
+                                           calls  |next 30m| random |30m| lost→went on                excess (lost)
+  settle on :00/:30                           19  0.404%     0.319%       40.0% [16.8–68.7] (4/10)    -0.127% ±0.333%
+  not settle on :00/:30                      123  0.553%     0.332%       48.0% [34.8–61.5] (24/50)   +0.014% ±0.276%
+  settle at/≤30m before 00/08/16 UTC          18  0.599%     0.310%       33.3% [9.7–70.0] (2/6)      -0.189% ±0.582%
+  not settle at/≤30m before 00/08/16 UTC     124  0.523%     0.332%       48.1% [35.4–61.1] (26/54)   +0.010% ±0.255%
+  settle 13:30–14:30 UTC                       6  0.903%     0.547%       100.0% [34.2–100.0] (2/2)   +0.387% ±0.767%
+  not settle 13:30–14:30 UTC                 136  0.517%     0.320%       44.8% [32.7–57.5] (26/58)   -0.024% ±0.243%
+
+5. Same calls held 60m instead of 30m (PRDT 1.90×, breakeven 52.6%, flat = loss)
+  30m bet: win 57.7% [49.5–65.6] (82/142)   EV +9.7% per stake
+  60m bet: win 49.3% [41.2–57.4] (70/142)   EV -6.3% per stake
+  lost at 30m but would have won at 60m: 10   won at 30m but would have lost at 60m: 22
+═══════════════════════════════════
