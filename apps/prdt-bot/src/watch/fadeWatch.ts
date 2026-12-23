@@ -23,6 +23,7 @@ import type { Dir } from "../analysis/prdtJournal.js";
 import { FadeOutcomeLog, callKey, handleReplies, latestOutcomes, TelegramError, type TelegramInbox, type TgMessage } from "./fadeReplies.js";
 import { FadeReviewLog, formatReviewMessage, reviewFadeCall } from "./fadeReview.js";
 import { PURGE_ASK, WELCOME, parseCommand, purgeDone, type SubscriberStore } from "./subscribers.js";
+import { PositionBook } from "./positions.js";
 import { formatStreaks, streakHighlight, streakStats } from "../analysis/streaks.js";
 import { describeGap, fmtPrice, gapAgainst, type GapState } from "../analysis/imbalance.js";
 import {
@@ -400,6 +401,8 @@ export interface FadeWatchConfig {
   /** The dip sandwich: alerted only while confident, logged always. */
   sandwich: SandwichParams;
   sandwichesPath: string | null;
+  /** Positions the owner reports in chat ("10x long", "down 30m"). Unset / null = not read. */
+  positionsPath?: string | null;
   /** Peeper 1.02: recorded on each alert, never filters. Null = off. */
   confirm: ConfirmCheck | null;
   /** Add the NY open caution to alerts (and sandwiches) fired 09:00–10:30 ET. */
@@ -458,6 +461,7 @@ export class FadeWatcher {
   private readonly reviews: FadeReviewLog | null;
   private readonly shadowJournal: FadeJournal | null;
   private readonly sandwiches: SandwichLog | null;
+  private readonly positions: PositionBook | null;
   private nextSandwichCheck = 0;
   /** /purge asked, waiting for "/purge confirm": chat id → when asked. */
   private readonly purgeAsked = new Map<string, number>();
@@ -479,6 +483,7 @@ export class FadeWatcher {
     this.reviews = cfg.reviewsPath ? new FadeReviewLog(cfg.reviewsPath) : null;
     this.shadowJournal = cfg.shadowJournalPath ? new FadeJournal(cfg.shadowJournalPath) : null;
     this.sandwiches = cfg.sandwichesPath ? new SandwichLog(cfg.sandwichesPath) : null;
+    this.positions = cfg.positionsPath && inbox !== null ? new PositionBook(cfg.positionsPath, (symbol, limit) => this.fetch(symbol, "1m", limit)) : null;
   }
 
   /** A chat that can never be reached again: the person blocked the bot or deleted their account. */
@@ -695,7 +700,13 @@ export class FadeWatcher {
     return triggered;
   }
 
-  /** Run the sandwich check if a minute has passed since the last one. Never throws. */
+  /** Follow the positions the owner reported. Never logs them: job logs are public. */
+  private async checkPositions(now: number): Promise<void> {
+    if (this.positions === null || this.inbox === null || this.positions.count === 0) return;
+    for (const m of await this.positions.check(now)) await this.inbox.reply(m.replyTo, m.text);
+  }
+
+  /** Run the sandwich, position and tip checks if a minute has passed since the last one. Never throws. */
   private async maybeCheckSandwiches(): Promise<void> {
     const now = Date.now();
     if (now < this.nextSandwichCheck) return;
@@ -704,6 +715,11 @@ export class FadeWatcher {
       await this.checkSandwiches(now);
     } catch (err) {
       console.error("[fadewatch] sandwich check failed:", (err as Error).message);
+    }
+    try {
+      await this.checkPositions(now);
+    } catch (err) {
+      console.error("[fadewatch] position check failed:", (err as Error).message);
     }
     try {
       await this.sendQuietTips(now);
@@ -850,7 +866,11 @@ export class FadeWatcher {
     const bySub = new Map<string, TgMessage[]>();
     for (const m of messages) {
       if (await this.handleCommand(m, now)) continue;
-      if (m.chatId === this.inbox.chatId) owner.push(m);
+      if (m.chatId === this.inbox.chatId) {
+        const answer = (await this.positions?.handle(m.text, m.messageId, m.date * 1000)) ?? null;
+        if (answer === null) owner.push(m);
+        else await this.inbox.reply(m.messageId, answer).catch((err: Error) => console.error("[fadewatch] could not answer a position message:", err.message));
+      }
       else if (this.subscribers?.has(m.chatId)) bySub.set(m.chatId, [...(bySub.get(m.chatId) ?? []), m]);
       else if (this.subscribers !== null) {
         // Someone who hasn't subscribed (or has stopped): nothing is stored, just say how.
@@ -1344,6 +1364,7 @@ export function fadeWatchConfigFromEnv(opts: { lead: string; breakeven: number }
       withinMin: num("FADE_SANDWICH_WITHIN_MIN", 15),
     },
     sandwichesPath: raw("FADE_SANDWICHES_PATH") ?? "./data/fade-sandwiches.jsonl",
+    positionsPath: raw("POSITIONS_PATH") ?? "./data/positions.json",
     // FADE_NY_CAUTION=off removes the NY open caution line.
     nyOpenCaution: (raw("FADE_NY_CAUTION") ?? "on").toLowerCase() !== "off",
     // FADE_NEAR_LOW=tag (default) sends every call and marks the near-low ones,

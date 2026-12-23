@@ -55,6 +55,11 @@ name: Fade watch
 # ✅ / ❌) and the bot logs it and replies with your running record. No reply
 # within 2h of the settle (FADE_AUTO_MISS_MIN) counts as missed, quietly.
 #
+# Positions: tell the bot in the owner chat what you took ("10x long", "short 25x
+# eth @ 3400", "down 30m") and it follows it: warnings halfway and 80% of the way
+# to rough liquidation, the result of a timed play, "closed" to end it. It never
+# trades. Kept in data/positions.json, never logged or uploaded.
+#
 # Against-warnings: if an open call moves FADE_AGAINST_PCT (0.3%) against the
 # bet, the bot replies under it once, naming the 4h/daily imbalance price is
 # heading into and where that imbalance ends. No daily cap.
@@ -225,7 +230,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: fade-journal
-          path: apps/prdt-bot/data
+          # Uploads on a public repo can be downloaded by anyone: leave out the owner's positions.
+          path: |
+            apps/prdt-bot/data
+            !apps/prdt-bot/data/positions.json
           if-no-files-found: ignore
           # A fresh copy every job: keep a few days, not the 90-day default
           # (private repos count artifacts against a 500 MB / 1 GB allowance).

@@ -10,7 +10,7 @@
 
 import { loadConfig, type BotConfig } from "./config.js";
 import { createStrategy, listStrategies } from "./strategy/registry.js";
-import { fetchHistory, fetchKlines, intervalMs, parseFixture, type Candle, type Interval } from "./feed/binance.js";
+import { candlesToFixture, fetchHistory, fetchKlines, intervalMs, parseFixture, type Candle, type Interval } from "./feed/binance.js";
 import { runBacktest, alignedSignalProvider, type ExternalContextProvider } from "./engine/backtest.js";
 import { formatBacktest } from "./analysis/backtestFormat.js";
 import { detectAndProfile, formatProfile } from "./analysis/spikeProfile.js";
@@ -46,6 +46,10 @@ import { describeGap, describeStats, fmtPrice } from "./analysis/imbalance.js";
 import { analyzeBand, formatBand, DEFAULT_BAND_PARAMS, type BandParams } from "./analysis/band.js";
 import { upDownTrades, upDownStats, formatUpDown, thirdsOf, DEFAULT_UPDOWN_PARAMS } from "./analysis/updown.js";
 import { vaTrades, formatVa, DEFAULT_VA_PARAMS } from "./analysis/vaBreakout.js";
+import { scoreBets, burstSignals, activeBursts, CONTROL_K, bars5, burstTrades, evaluateCell, formatBursts, isShort, HOLDS, type BurstBet, type BurstParams, type CellResult } from "./analysis/speedBursts.js";
+import { syncSpeedBets, countChained, fillCollateral, isStableBet, STABLES, ARBITRUM_RPC, SPEED_MARKETS_AMM, CHAINED_SPEED_MARKETS_AMM, DEFAULT_FROM_BLOCK, type SpeedCache } from "./feed/speedMarkets.js";
+import { spamEvents, scoreSpam, formatSpamRows, followStats, formatFollowStats, DEFAULT_SPAM_PARAMS, type SpamParams } from "./analysis/speedSpam.js";
+import { SpeedSpamWatcher } from "./watch/speedSpamWatch.js";
 import { FadeReviewLog } from "./watch/fadeReview.js";
 import {
   readStage, SandwichLog, sandwichOutcome, stageLine, summarizeSandwiches,
@@ -1298,6 +1302,234 @@ async function cmdVaBreak(flags: Map<string, string>): Promise<void> {
   }
 }
 
+/**
+ * Candles covering [from, to], fetched as 30-day chunks a few at a time (long
+ * 1m histories are thousands of pages), merged and cached in `cachePath`.
+ * A cache that already covers the span is reused as is.
+ */
+async function fetchSpan(symbol: string, interval: Interval, from: number, to: number, cachePath: string): Promise<Candle[]> {
+  const step = intervalMs(interval);
+  const byTime = new Map<number, Candle>();
+  try {
+    for (const c of parseFixture(readFileSync(cachePath, "utf8"))) byTime.set(c.openTime, c);
+  } catch {
+    // no cache yet
+  }
+  const chunk = 30 * 86_400_000;
+  const jobs: { end: number; count: number }[] = [];
+  for (let a = from; a < to; a += chunk) {
+    const z = Math.min(to, a + chunk);
+    // Skip a chunk the cache already covers (allowing exchange gaps of < 1%).
+    let have = 0;
+    for (let t = Math.ceil(a / step) * step; t < z; t += step) if (byTime.has(t)) have++;
+    if (have >= ((z - a) / step) * 0.99) continue;
+    jobs.push({ end: z, count: Math.ceil((z - a) / step) + 1 });
+  }
+  let done = 0;
+  const worker = async (): Promise<void> => {
+    for (let j = jobs.shift(); j !== undefined; j = jobs.shift()) {
+      for (const c of await fetchHistory({ symbol, interval, count: j.count, endTime: j.end })) byTime.set(c.openTime, c);
+      console.error(`[speedbursts] ${symbol} ${interval}: chunk ${++done} done`);
+    }
+  };
+  if (jobs.length > 0) {
+    await Promise.all(Array.from({ length: Math.min(6, jobs.length) }, worker));
+    const all = [...byTime.values()].sort((a, b) => a.openTime - b.openTime);
+    mkdirSync(dirname(cachePath), { recursive: true });
+    writeFileSync(cachePath, candlesToFixture(all));
+  }
+  return [...byTime.values()].filter((c) => c.openTime >= from && c.openTime <= to).sort((a, b) => a.openTime - b.openTime);
+}
+
+/**
+ * Losing bursts on Speed Markets (Arbitrum) → bet the retrace. Reads every
+ * SpeedMarketsAMM bet from on-chain logs (cached in data/, wallet addresses
+ * never printed), scores outcomes from the price feed, and runs the fixed grid.
+ *   speedbursts [--refresh] [--asset BTC] [--skip-days N] [--days N] [--chained] [--outcome onchain]
+ */
+async function cmdSpeedBursts(flags: Map<string, string>): Promise<void> {
+  const cfg = loadConfig();
+  const breakeven = 1 / cfg.payout;
+  const asset = (flags.get("asset") ?? "BTC").toUpperCase();
+  const cachePath = flags.get("cache") ?? "data/speedmarkets-arbitrum.json";
+  let cache: SpeedCache | null = null;
+  try {
+    cache = JSON.parse(readFileSync(cachePath, "utf8")) as SpeedCache;
+  } catch {
+    cache = null;
+  }
+  if (cache === null || flags.get("refresh") === "true") {
+    mkdirSync(dirname(cachePath), { recursive: true });
+    cache = await syncSpeedBets(
+      cache,
+      (m) => console.error(`[speedbursts] ${m}`),
+      (c) => writeFileSync(cachePath, JSON.stringify(c))
+    );
+  }
+  const missing = cache.bets.filter((b) => b.asset === asset && b.collateral === undefined);
+  if (missing.length > 0) {
+    await fillCollateral(missing);
+    writeFileSync(cachePath, JSON.stringify(cache));
+  }
+  const end = Date.now() - Number(flags.get("skip-days") ?? 0) * 86_400_000;
+  const days = flags.get("days") !== undefined ? Number(flags.get("days")) : null;
+  const inRange = cache.bets.filter((b) => b.asset === asset && b.strikeTime <= end && (days === null || b.createdAt >= end - days * 86_400_000));
+  // Only USDC / USDT bets count; other collateral (OVER, WBTC, …) is left out.
+  const all = inRange.filter(isStableBet);
+  if (all.length === 0) throw new Error(`no ${asset} bets in range`);
+  const keys = new Map<string, number>();
+  const bets: BurstBet[] = all.map((b) => ({
+    createdAt: b.createdAt,
+    strikeTime: b.strikeTime,
+    strikePrice: b.strikePrice,
+    direction: b.direction,
+    wallet: keys.get(b.wallet) ?? keys.set(b.wallet, keys.size).get(b.wallet)!,
+  }));
+  const start = Math.floor(bets[0]!.createdAt / 86_400_000) * 86_400_000;
+  const last = Math.max(...bets.map((b) => b.strikeTime));
+  // Halves and thirds span the bet history itself (whole days), not the time since.
+  const sliceEnd = Math.min(end, Math.ceil(last / 86_400_000) * 86_400_000 + 3_600_000);
+  const symbol = `${asset}USDT`;
+  const pad = (Math.max(...HOLDS) + 180) * 60_000;
+  const tail = Math.min(Date.now(), last + pad);
+  console.error(`[speedbursts] ${bets.length} ${asset} bets; fetching 1m and 5m ${symbol} bars ${new Date(start).toISOString().slice(0, 10)} → ${new Date(tail).toISOString().slice(0, 10)}…`);
+  const [c1, c5] = [
+    await fetchSpan(symbol, "1m", start - 60_000, tail, `data/candles-${symbol}-1m.json`),
+    await fetchSpan(symbol, "5m", start - 300 * 60_000, tail, `data/candles-${symbol}-5m.json`),
+  ];
+  const onchain = flags.get("outcome") === "onchain";
+  const feedScored = scoreBets(bets, c1);
+  // Sensitivity only: the contract's own settled win/lose flag. Never a price.
+  const scored = onchain ? bets.map((b, i) => ({ ...b, lost: all[i]!.onchainUserWon === undefined ? null : !all[i]!.onchainUserWon })) : feedScored;
+  const short = scored.filter(isShort);
+  const known = scored.filter((b) => b.lost !== null);
+  const both = all.map((b, i) => ({ chain: b.onchainUserWon, lost: feedScored[i]!.lost, short: isShort(bets[i]!) })).filter((x) => x.chain !== undefined && x.lost !== null);
+  const agreement = (xs: typeof both): string => (xs.length === 0 ? "—" : `${((xs.filter((x) => x.chain === !x.lost).length / xs.length) * 100).toFixed(1)}% of ${xs.length}`);
+  const buyins = all.map((b) => b.buyin / 1e6).sort((x, y) => x - y);
+  const q = (f: number): string => (buyins.length === 0 ? "—" : `$${buyins[Math.floor((buyins.length - 1) * f)]!.toFixed(2)}`);
+  const iso = (t: number): string => new Date(t).toISOString().slice(0, 16).replace("T", " ");
+  const feed = process.env.FEED_SOURCE ?? "binance";
+  const lines = [
+    `source: Arbitrum event logs via ${ARBITRUM_RPC}, SpeedMarketsAMM ${SPEED_MARKETS_AMM}, to block ${cache.toBlock}`,
+    `        address from Thales' published deployments (npm @thales-dao/contracts, scripts/deployments.json, arbitrumOne)`,
+    `bets: ${bets.length} ${asset} single bets · ${iso(bets[0]!.createdAt)} → ${iso(bets[bets.length - 1]!.createdAt)} UTC · ${keys.size} distinct wallets`,
+    `      UP ${bets.filter((b) => b.direction === "UP").length} · DOWN ${bets.filter((b) => b.direction === "DOWN").length} · expiry ≤ 15m: ${short.length} (${short.filter((b) => b.lost === true).length} lost) · outcome known: ${known.length}`,
+    `      USDC/USDT bets only (${all.filter((b) => b.collateral !== null && STABLES[b.collateral!] === "USDT").length} of them USDT); ${inRange.length - all.length} bets in other collateral left out · buy-in median ${q(0.5)}, 95th pct ${q(0.95)}, max ${q(1)}`,
+    `outcomes in this run: ${onchain ? "the contract's settled win/lose flag (SENSITIVITY run)" : `${feed} 1m price at the minute nearest expiry vs the bet's strike (PRIMARY run)`}`,
+    `      feed outcome matches the on-chain result on ${agreement(both)} (short bets: ${agreement(both.filter((x) => x.short))})`,
+    `prices: ${symbol} from FEED_SOURCE=${feed}, ${c1.length} × 1m, ${c5.length} × 5m bars`,
+    `grid (fixed in advance): counting all wallets / single wallet × W 60/120m × N 5/10/20; quiet 15m; holds ${HOLDS.join("/")}m`,
+    `control: up to ${CONTROL_K} nearest bars with a same-sign W-move 0.8–1.25× the signal's and no burst; controls overlap, so their floor is optimistic`,
+    `halves/thirds: equal calendar slices of ${iso(start)} → ${iso(sliceEnd)}`,
+  ];
+  if (flags.get("chained") === "true") {
+    const n = await countChained(DEFAULT_FROM_BLOCK, cache.toBlock);
+    lines.push(`chained (multi-leg) bets on ChainedSpeedMarketsAMM ${CHAINED_SPEED_MARKETS_AMM}: ${n} (all assets), left out: legs mix directions`);
+  }
+  const b5 = bars5(c5);
+  const cells: CellResult[] = [];
+  for (const mode of ["all", "wallet"] as const) {
+    for (const w of [60, 120]) {
+      for (const n of [5, 10, 20]) {
+        const p: BurstParams = { mode, windowMs: w * 60_000, minLosers: n, quietMs: 15 * 60_000 };
+        const trades = burstTrades(burstSignals(scored, p), b5, p.windowMs, HOLDS, CONTROL_K, activeBursts(scored, p));
+        cells.push(evaluateCell(trades, p, start, sliceEnd, breakeven));
+      }
+    }
+  }
+  console.log(formatBursts(cells, { title: `Speed Markets losing bursts → bet the retrace · ${asset} · Arbitrum`, be: breakeven, lines }));
+}
+
+/**
+ * Track one wallet spamming a direction on Speed Markets while winning only
+ * 1/5 to 1/3 of it. Read-only; never names a wallet.
+ *   speedspam                    what is happening now (prints, sends nothing)
+ *   speedspam --watch [--every 60] [--minutes N]   poll and alert (console, plus Telegram/Discord if set in .env)
+ *   speedspam --test             send one sample alert
+ *   speedspam --history          how BTC moved after past events (needs the speedbursts cache)
+ * Options: [--asset BTC] [--window 120] [--min-bets 5]
+ */
+async function cmdSpeedSpam(flags: Map<string, string>): Promise<void> {
+  const cfg = loadConfig();
+  const asset = (flags.get("asset") ?? "BTC").toUpperCase();
+  const p: SpamParams = {
+    ...DEFAULT_SPAM_PARAMS,
+    windowMs: Number(flags.get("window") ?? DEFAULT_SPAM_PARAMS.windowMs / 60_000) * 60_000,
+    minBets: Number(flags.get("min-bets") ?? DEFAULT_SPAM_PARAMS.minBets),
+  };
+  if (flags.get("history") === "true") {
+    const cache = JSON.parse(readFileSync(flags.get("cache") ?? "data/speedmarkets-arbitrum.json", "utf8")) as SpeedCache;
+    const raw = cache.bets.filter((b) => b.asset === asset && isStableBet(b));
+    const keys = new Map<string, number>();
+    const bets = raw.map((b) => ({
+      createdAt: b.createdAt, strikeTime: b.strikeTime, strikePrice: b.strikePrice, direction: b.direction,
+      wallet: keys.get(b.wallet) ?? keys.set(b.wallet, keys.size).get(b.wallet)!,
+      lost: b.onchainUserWon === undefined ? null : !b.onchainUserWon,
+    }));
+    const start = Math.floor(bets[0]!.createdAt / 86_400_000) * 86_400_000;
+    const end = Math.max(...bets.map((b) => b.createdAt)) + 3_600_000;
+    const c5 = await fetchSpan(`${asset}USDT`, "5m", start, Math.min(Date.now(), end + 3 * 3_600_000), `data/candles-${asset}USDT-5m.json`);
+    const c1 = await fetchSpan(`${asset}USDT`, "1m", start, Math.min(Date.now(), end + 3 * 3_600_000), `data/candles-${asset}USDT-1m.json`);
+    const be = 1 / cfg.payout;
+    const day = (t: number): string => new Date(t).toISOString().slice(0, 10);
+    console.log(`═══════ One wallet spamming a side, winning 1/5–1/3 · ${asset} · Speed Markets, Arbitrum ═══════`);
+    console.log(`${bets.length} USDC/USDT bets · ${day(start)} → ${day(end)} · contract's own results · prices FEED_SOURCE=${process.env.FEED_SOURCE ?? "binance"}`);
+    console.log(`≥ 80% of the wallet's settled short bets (expiry ≤ 15m) on one side · entry = 5m close at/after the event · flat loses · breakeven ${(be * 100).toFixed(1)}%`);
+    console.log("win rate (Wilson 95% floor) n · halves and thirds are equal calendar slices, oldest first\n");
+    for (const w of [60, 120]) {
+      for (const n of [5, 10]) {
+        for (const [band, lo, hi] of [["won 1/5–1/3", 1 / 5, 1 / 3], ["won under 1/5 (for comparison)", 0, 1 / 5 - 1e-6]] as const) {
+          const ev = spamEvents(bets, { ...p, windowMs: w * 60_000, minBets: n, minWinRate: lo, maxWinRate: hi });
+          console.log(formatSpamRows(`${band} · ≥${n} bets in ${w}m`, ev, scoreSpam(ev, c5, start, end), be) + "\n");
+          if (lo > 0) console.log(formatFollowStats(`${band} · ≥${n} bets in ${w}m · 2h`, followStats(ev, c1, start, end)) + "\n");
+        }
+      }
+    }
+    return;
+  }
+  if (flags.get("test") === "true") {
+    await buildDispatcher(cfg).dispatch({
+      symbol: `${asset}USDT`, timeframeMin: 0, direction: "NONE", confidence: 0, entryPrice: 0,
+      reason: `✅ TEST: the Speed Markets tracker is on. You'll get a message when one trader keeps betting one side of ${asset} and wins only 1/5 to 1/3 of the time. For 2 hours after that you'll also hear when the move fades and when it is fully back. Nothing is being called now.`,
+      strategy: "speed-spam", live: false, ts: Date.now(), kind: "info",
+    });
+    return;
+  }
+  const watcher = new SpeedSpamWatcher(asset, buildDispatcher(cfg), "data/speedspam-state.json", p);
+  if (flags.get("watch") !== "true") {
+    const { bets, events } = await watcher.look();
+    const since = Date.now() - p.windowMs;
+    const recent = bets.filter((b) => b.strikeTime > since);
+    const settled = recent.filter((b) => b.lost !== null);
+    const side = (d: string): string => {
+      const x = settled.filter((b) => b.direction === d);
+      return `${d} ${x.length} settled, ${x.filter((b) => b.lost === false).length} won`;
+    };
+    console.log(`${asset} short bets, last ${p.windowMs / 60_000}m: ${recent.length} from ${new Set(recent.map((b) => b.wallet)).size} wallets · ${side("UP")} · ${side("DOWN")}`);
+    const now = events.filter((e) => e.time > since);
+    if (now.length === 0) console.log("nobody is spamming one side at a 1/5–1/3 win rate");
+    for (const e of now) console.log(`${new Date(e.time).toISOString().slice(11, 16)} UTC · one wallet betting ${e.side}: won ${e.wins} of ${e.bets}`);
+    return;
+  }
+  const every = Math.max(20, Number(flags.get("every") ?? 60)) * 1000;
+  const until = flags.get("minutes") !== undefined ? Date.now() + Number(flags.get("minutes")) * 60_000 : Infinity;
+  console.log(`[speedspam] watching ${asset} every ${every / 1000}s`);
+  let lastOk = Date.now();
+  let polls = 0;
+  while (Date.now() < until) {
+    try {
+      const sent = await watcher.scan();
+      lastOk = Date.now();
+      if (sent.length > 0 || polls++ % 30 === 0) console.log(`[speedspam] ${new Date().toISOString().slice(11, 16)} UTC ok · ${sent.length} alert(s)`);
+    } catch (err) {
+      console.error(`[speedspam] poll failed: ${(err as Error).message}`);
+      // Blind for 15 minutes: exit with an error so the outage shows, rather than sit silent.
+      if (Date.now() - lastOk > 15 * 60_000) throw new Error("no successful poll for 15 minutes");
+    }
+    await new Promise((r) => setTimeout(r, Math.min(every, Math.max(0, until - Date.now()))));
+  }
+}
+
 async function cmdBand(flags: Map<string, string>): Promise<void> {
   const cfg = loadConfig();
   const lead = (flags.get("lead") ?? cfg.signalSymbol ?? "COREUSDT").toUpperCase();
@@ -1660,6 +1892,12 @@ async function main(): Promise<void> {
       break;
     case "vabreak":
       await cmdVaBreak(flags);
+      break;
+    case "speedspam":
+      await cmdSpeedSpam(flags);
+      break;
+    case "speedbursts":
+      await cmdSpeedBursts(flags);
       break;
     case "pivotfollow":
       await cmdPivotFollow(flags);

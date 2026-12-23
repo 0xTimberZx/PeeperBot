@@ -1,0 +1,108 @@
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parsePosition, checkPosition, roughLiq, PositionBook, type Position } from "./positions.js";
+import { FadeWatcher, fadeWatchConfigFromEnv } from "./fadeWatch.js";
+import { TelegramInbox } from "./fadeReplies.js";
+import { AlertDispatcher } from "../alerts.js";
+import type { Candle } from "../feed/binance.js";
+
+const MIN = 60_000;
+const T0 = Date.parse("2026-01-14T00:00:00Z");
+const bar = (i: number, close: number, high = close, low = close): Candle => ({ openTime: T0 + i * MIN, open: close, high, low, close, volume: 1, closeTime: T0 + (i + 1) * MIN - 1 });
+const open = (o: object) => ({ kind: "open", asset: "BTC", leverage: null, minutes: null, entry: null, ...o });
+
+describe("reading a position message", () => {
+  it.each([
+    ["10x long", open({ side: "LONG", leverage: 10 })],
+    ["Short 25x", open({ side: "SHORT", leverage: 25 })],
+    ["took a 20 x short on ETH @ 3,400", open({ side: "SHORT", leverage: 20, asset: "ETH", entry: 3400 })],
+    ["btc long 5x at 97.5k", open({ side: "LONG", leverage: 5, entry: 97500 })],
+    ["10x long from 97000 sl 96000 tp 99k", open({ side: "LONG", leverage: 10, entry: 97000 })],
+    ["down 30m", open({ side: "SHORT", minutes: 30 })],
+    ["BTC up 1h", open({ side: "LONG", minutes: 60 })],
+    ["eth put 2 hours", open({ side: "SHORT", minutes: 120, asset: "ETH" })],
+    ["closed", { kind: "close", asset: null }],
+    ["closed the eth", { kind: "close", asset: "ETH" }],
+    ["positions?", { kind: "list" }],
+  ])("%s", (text, want) => expect(parsePosition(text)).toEqual(want));
+  it.each(["won", "lost", "missed", "✅", "won the 10x long", "long day today", "back in 30m", "down bad", "10x", "stopped out"])("leaves alone: %s", (t) => expect(parsePosition(t)).toBeNull());
+  it.each(["10x long or short", "5000x long", "btc eth 10x long"])("asks about: %s", (t) => expect(parsePosition(t)!.kind).toBe("unclear"));
+});
+
+const pos = (o: Partial<Position> = {}): Position => ({ asset: "BTC", side: "LONG", leverage: 10, entry: 100_000, openedAt: T0, endsAt: null, checkedTo: T0, told: [], messageId: 7, ...o });
+
+describe("following a position", () => {
+  it("puts the rough liquidation level 1/leverage away", () => {
+    expect(roughLiq(pos())).toBeCloseTo(90_000);
+    expect(roughLiq(pos({ side: "SHORT", leverage: 25 }))).toBeCloseTo(104_000);
+    expect(roughLiq(pos({ leverage: 1 }))).toBeNull();
+  });
+  it("warns once at halfway and once at 80%, on the wick, then stops at the level", () => {
+    let r = checkPosition(pos(), [bar(0, 98_000)], T0 + MIN);
+    expect(r.messages).toEqual([]);
+    r = checkPosition(r.next, [bar(1, 98_000, 98_000, 95_000)], T0 + 2 * MIN);
+    expect(r.messages[0]).toContain("50%");
+    r = checkPosition(r.next, [bar(2, 95_000, 95_000, 94_500)], T0 + 3 * MIN);
+    expect(r.messages).toEqual([]);
+    r = checkPosition(r.next, [bar(3, 91_900)], T0 + 4 * MIN);
+    expect(r.messages[0]).toContain("81%");
+    r = checkPosition(r.next, [bar(4, 91_000, 91_000, 89_900)], T0 + 5 * MIN);
+    expect([r.done, r.messages[0]!.startsWith("🛑")]).toEqual([true, true]);
+  });
+  it("scores a timed play at its end, and waits for the price", () => {
+    const p = pos({ leverage: null, side: "SHORT", endsAt: T0 + 5 * MIN });
+    expect(checkPosition(p, [bar(4, 99_000)], T0 + 5 * MIN).done).toBe(false);
+    expect(checkPosition(p, [bar(5, 99_000)], T0 + 6 * MIN).messages[0]).toMatch(/^✅ BTC DOWN.*\+1\.00%/);
+    expect(checkPosition(p, [bar(5, 100_000)], T0 + 6 * MIN).messages[0]).toMatch(/^❌.*flat/);
+  });
+  it("stops after 48 hours without word", () => {
+    expect(checkPosition(pos(), [], T0 + 48 * 60 * MIN)).toMatchObject({ done: true });
+  });
+});
+
+describe("position book", () => {
+  it("logs, survives a restart, follows and closes", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "pos-")), "positions.json");
+    let bars = [bar(0, 100_000)];
+    const fetch = async () => bars;
+    const a = new PositionBook(path, fetch);
+    expect(await a.handle("nice weather", 1, T0)).toBeNull();
+    expect(await a.handle("closed", 1, T0)).toBeNull(); // nothing open: left to the won / lost reader
+    expect(await a.handle("10x short", 5, T0)).toMatch(/BTC SHORT 10x from 100,000[\s\S]*110,000/);
+    expect(await a.handle("10x long @ 9700", 6, T0)).toContain("far from");
+    const b = new PositionBook(path, fetch);
+    expect(b.count).toBe(1);
+    bars = [bar(1, 106_000)];
+    expect(await b.check(T0 + 2 * MIN)).toMatchObject([{ replyTo: 5 }]);
+    expect(await b.check(T0 + 3 * MIN)).toEqual([]);
+    bars = [bar(3, 98_000)];
+    expect(await b.handle("closed", 8, T0 + 4 * MIN)).toMatch(/\+2\.00% your way, about \+20\.0% on margin/);
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual([]);
+  });
+});
+
+describe("in the fade watch chat", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("answers the owner's position, ignores other chats, and prints none of it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pos-"));
+    const cfg = { ...fadeWatchConfigFromEnv({ lead: "COREUSDT", breakeven: 0.526 }), statePath: join(dir, "s.json"), journalPath: join(dir, "j.jsonl"), outcomesPath: join(dir, "o.jsonl"), positionsPath: join(dir, "p.json") };
+    const sent: { chat_id: string; text: string }[] = [];
+    const up = (id: number, chat: string, text: string) => ({ update_id: id, message: { message_id: id, date: T0 / 1000, text, chat: { id: chat } } });
+    vi.stubGlobal("fetch", async (url: string, init: { body: string }) => {
+      const body = JSON.parse(init.body) as { chat_id: string; text: string };
+      if (url.endsWith("sendMessage")) sent.push(body);
+      const result = url.endsWith("getUpdates") ? [up(1, "OWNER", "10x long"), up(2, "STRANGER", "20x short")] : { message_id: 1 };
+      return { ok: true, status: 200, statusText: "OK", json: async () => ({ ok: true, result }) };
+    });
+    const printed: string[] = [];
+    const spies = (["log", "error"] as const).map((k) => vi.spyOn(console, k).mockImplementation((...a) => void printed.push(a.join(" "))));
+    const w = new FadeWatcher(cfg, new AlertDispatcher([]), async () => [bar(0, 100_000)], new TelegramInbox("T", "OWNER", { attempts: 1, baseDelayMs: 0, sleep: async () => {} }));
+    await w.checkReplies(0);
+    spies.forEach((s) => s.mockRestore());
+    expect(sent.map((s) => s.chat_id)).toEqual(["OWNER"]);
+    expect(sent[0]!.text).toContain("BTC LONG 10x");
+    expect(printed.join("\n")).not.toMatch(/10x|LONG|100,000/);
+  });
+});

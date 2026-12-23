@@ -1,0 +1,242 @@
+// Positions you tell the bot about in Telegram, and what it tells you back.
+//
+//   "10x long", "short 25x eth @ 3400"   a leverage position
+//   "btc down 30m", "up 1h", "put 2h"    a timed (option / up-down) play
+//   "closed", "closed eth"               you're out
+//   "positions"                          what's open
+//
+// It only watches: it never places, changes or closes anything. A leverage
+// position gets one warning halfway to its rough liquidation level, one at
+// 80%, and one if that level trades. A timed play gets its result at expiry.
+//
+// The rough level is entry ± 1/leverage. Fees and maintenance margin put the
+// real one closer, so the messages say so. Nothing here is written to the
+// console: the job logs are public.
+
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import type { Candle } from "../feed/binance.js";
+import { classifyReply } from "./fadeReplies.js";
+
+const MIN = 60_000;
+/** A leverage position with no word from you for this long stops being watched. */
+export const MAX_WATCH_MS = 48 * 60 * MIN;
+
+export type PosSide = "LONG" | "SHORT";
+
+export type PositionMessage =
+  | { kind: "open"; asset: string; side: PosSide; leverage: number | null; minutes: number | null; entry: number | null }
+  | { kind: "close"; asset: string | null }
+  | { kind: "list" }
+  | { kind: "unclear"; ask: string };
+
+const SIDES: Record<string, PosSide> = {
+  long: "LONG", longed: "LONG", longing: "LONG", up: "LONG", call: "LONG", calls: "LONG", buy: "LONG", bought: "LONG",
+  short: "SHORT", shorted: "SHORT", shorting: "SHORT", down: "SHORT", put: "SHORT", puts: "SHORT", sell: "SHORT", sold: "SHORT",
+};
+const ASSETS: Record<string, string> = { btc: "BTC", bitcoin: "BTC", eth: "ETH", ether: "ETH", ethereum: "ETH" };
+
+/** Read one message. null = not about a position. */
+export function parsePosition(message: string): PositionMessage | null {
+  // Stops and targets are yours to manage; drop them so "sl 96000" isn't read as an entry or a loss.
+  const raw = message.replace(/\b(sl|tp|stop|stop loss|target|take profit)\b\s*(at|@|:)?\s*\$?\d[\d,.]*k?/gi, " ");
+  const text = raw.toLowerCase().replace(/(\d),(?=\d{3}\b)/g, "$1").replace(/[’']/g, "");
+  const words = text.split(/[^a-z0-9.@]+/).filter((w) => w.length > 0);
+  if (/^\/?positions?\??$/.test(text.trim())) return { kind: "list" };
+  const assets = new Set(words.map((w) => ASSETS[w]).filter((a): a is string => a !== undefined));
+  const asset = assets.size === 1 ? [...assets][0]! : null;
+  // Short and starting with the word, so "closed my laptop, back later" isn't read as an exit.
+  if (/^(im |i )?(close|closed|exit|exited|closing)\b/.test(text.trim()) && words.filter((w) => !(w in ASSETS)).length <= 4) return { kind: "close", asset };
+
+  const lev = /(?:^|[^\w.])(\d+(?:\.\d+)?)\s?x(?![a-z0-9])|(?:^|\s)x(\d+(?:\.\d+)?)\b/.exec(text);
+  const time = /(?:^|[^\w.])(\d+(?:\.\d+)?)\s?(m|min|mins|minute|minutes|h|hr|hrs|hour|hours)(?![a-z0-9])/.exec(text);
+  const sides = new Set(words.map((w) => SIDES[w]).filter((x): x is PosSide => x !== undefined));
+  if (sides.size === 0 || (lev === null && time === null)) return null;
+  // "won the 10x long" is a result, not a new position.
+  if (classifyReply(raw) !== null) return null;
+  if (sides.size > 1) return { kind: "unclear", ask: "Which way? I read both directions in that. Send e.g. \"10x short\" or \"down 30m\"." };
+  if (assets.size > 1) return { kind: "unclear", ask: "One coin per message please, e.g. \"btc 10x short\"." };
+  const leverage = lev === null ? null : Number(lev[1] ?? lev[2]);
+  if (leverage !== null && !(leverage >= 1 && leverage <= 1000)) return { kind: "unclear", ask: `${leverage}x doesn't look right. Send e.g. "10x short".` };
+  const minutes = time === null ? null : Math.round(Number(time[1]) * (time[2]!.startsWith("h") ? 60 : 1));
+  if (minutes !== null && !(minutes >= 1 && minutes <= 7 * 1440)) return { kind: "unclear", ask: "I can follow 1 minute to 7 days. Send e.g. \"down 30m\"." };
+  const at = /(?:@|\bat|\bfrom|\bentry)\s*\$?(\d+(?:\.\d+)?)(k?)(?![\w.])/.exec(text);
+  const entry = at === null ? null : Number(at[1]) * (at[2] === "k" ? 1000 : 1);
+  return { kind: "open", asset: asset ?? "BTC", side: [...sides][0]!, leverage, minutes, entry };
+}
+
+export interface Position {
+  asset: string;
+  side: PosSide;
+  leverage: number | null;
+  entry: number;
+  openedAt: number;
+  /** Timed play: when it ends. */
+  endsAt: number | null;
+  /** Bars before this were already checked (ms). */
+  checkedTo: number;
+  told: ("half" | "near")[];
+  /** Your message, to answer under it. */
+  messageId: number;
+}
+
+const usd = (x: number): string => x.toLocaleString("en-US", { maximumFractionDigits: x >= 1000 ? 0 : 2 });
+const signed = (x: number, dp = 2): string => `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toFixed(dp)}%`;
+const hhmm = (t: number): string => new Date(t).toISOString().slice(11, 16);
+
+/** Rough liquidation level: the whole margin gone, before fees and maintenance margin. */
+export const roughLiq = (p: Pick<Position, "side" | "entry" | "leverage">): number | null =>
+  p.leverage === null || p.leverage <= 1 ? null : p.side === "LONG" ? p.entry * (1 - 1 / p.leverage) : p.entry * (1 + 1 / p.leverage);
+
+export const describe = (p: Position): string =>
+  p.leverage !== null ? `${p.asset} ${p.side} ${p.leverage}x from ${usd(p.entry)}` : `${p.asset} ${p.side === "LONG" ? "UP" : "DOWN"} from ${usd(p.entry)}`;
+
+/** Move in your favour since entry (fraction of price). */
+const gain = (p: Position, px: number): number => (p.side === "LONG" ? px / p.entry - 1 : 1 - px / p.entry);
+
+/** One look at a position with the 1m bars since it was last checked. */
+export function checkPosition(p: Position, bars: readonly Candle[], now: number): { messages: string[]; done: boolean; next: Position } {
+  const next: Position = { ...p, told: [...p.told] };
+  const messages: string[] = [];
+  const limit = p.endsAt === null ? now : Math.min(now, p.endsAt);
+  const fresh = bars.filter((c) => c.openTime >= p.checkedTo && c.openTime + MIN <= limit).sort((a, b) => a.openTime - b.openTime);
+  const liq = roughLiq(p);
+  const last = fresh[fresh.length - 1];
+  if (last !== undefined) next.checkedTo = last.openTime + MIN;
+  if (liq !== null && fresh.length > 0) {
+    const worst = p.side === "LONG" ? Math.min(...fresh.map((c) => c.low)) : Math.max(...fresh.map((c) => c.high));
+    const used = (worst - p.entry) / (liq - p.entry);
+    if (used >= 1) {
+      return { messages: [`🛑 ${describe(p)}: price traded through the rough liquidation level (${usd(liq)}). Check the position on your exchange. I've stopped following it.`], done: true, next };
+    }
+    const stage = used >= 0.8 ? "near" : used >= 0.5 ? "half" : null;
+    if (stage !== null && !next.told.includes(stage) && !next.told.includes("near")) {
+      next.told.push(stage);
+      messages.push(
+        `⚠️ ${describe(p)}: price reached ${usd(worst)}, ${(used * 100).toFixed(0)}% of the way to rough liquidation (${usd(liq)}). The real level is closer because of fees and margin.`
+      );
+    }
+  }
+  if (p.endsAt !== null && now >= p.endsAt) {
+    // Price at the end: the open of the minute nearest to it.
+    const at = Math.round(p.endsAt / MIN) * MIN;
+    const end = bars.find((c) => c.openTime === at);
+    const px = end?.open;
+    if (px === undefined) {
+      if (now - p.endsAt < 30 * MIN) return { messages, done: false, next };
+      messages.push(`⏱️ ${describe(p)}: time's up, but I couldn't get the closing price. Check it on your platform.`);
+    } else if (p.leverage !== null) {
+      messages.push(`⏱️ ${describe(p)}: time's up. ${p.asset} is ${usd(px)}, about ${signed(gain(p, px) * p.leverage, 1)} on margin before fees.`);
+    } else {
+      const g = gain(p, px);
+      messages.push(`${g > 0 ? "✅" : "❌"} ${describe(p)}: ended ${g > 0 ? "in your favour" : g === 0 ? "flat" : "against you"} at ${usd(px)} (${signed(g)}). By OKX price, so your platform's strike may differ slightly.`);
+    }
+    return { messages, done: true, next };
+  }
+  if (p.endsAt === null && now - p.openedAt >= MAX_WATCH_MS) {
+    messages.push(`💤 ${describe(p)}: I've followed this for 48 hours and am stopping. Send it again if it's still open.`);
+    return { messages, done: true, next };
+  }
+  return { messages, done: false, next };
+}
+
+export type BarFetch = (symbol: string, limit: number) => Promise<Candle[]>;
+
+/** Open positions, kept in one small file between jobs. */
+export class PositionBook {
+  private open: Position[] = [];
+
+  constructor(private readonly path: string | null, private readonly bars: BarFetch) {
+    try {
+      if (path !== null) this.open = JSON.parse(readFileSync(path, "utf8")) as Position[];
+    } catch {
+      // none yet
+    }
+  }
+
+  get count(): number {
+    return this.open.length;
+  }
+
+  private save(): void {
+    if (this.path === null) return;
+    mkdirSync(dirname(this.path), { recursive: true });
+    writeFileSync(this.path, JSON.stringify(this.open));
+  }
+
+  private async price(asset: string): Promise<number | null> {
+    try {
+      const b = await this.bars(`${asset}USDT`, 3);
+      return b[b.length - 1]?.close ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Handle one owner message. Returns the answer, or null when it isn't about a position. */
+  async handle(text: string, messageId: number, sentAt: number): Promise<string | null> {
+    const m = parsePosition(text);
+    if (m === null) return null;
+    if (m.kind === "unclear") return m.ask;
+    if (m.kind === "list") return this.open.length === 0 ? "No open positions logged." : `Open:\n${this.open.map((p) => `• ${describe(p)}${p.endsAt === null ? "" : `, ends ${hhmm(p.endsAt)} UTC`}`).join("\n")}`;
+    if (m.kind === "close") {
+      const mine = this.open.filter((p) => m.asset === null || p.asset === m.asset);
+      // Nothing open: leave the message for the won / lost reader.
+      if (mine.length === 0) return this.open.length === 0 ? null : `No open ${m.asset} position logged.`;
+      if (mine.length > 1 && m.asset === null && new Set(mine.map((p) => p.asset)).size > 1) return `Which one? Send "closed btc" or "closed eth".`;
+      const px = await this.price(mine[0]!.asset);
+      this.open = this.open.filter((p) => !mine.includes(p));
+      this.save();
+      return mine
+        .map((p) => {
+          if (px === null) return `👍 Closed: ${describe(p)}.`;
+          const g = gain(p, px);
+          return `👍 Closed: ${describe(p)}. ${p.asset} is ${usd(px)}, ${signed(g)} your way${p.leverage === null ? "" : `, about ${signed(g * p.leverage, 1)} on margin before fees`}.`;
+        })
+        .join("\n");
+    }
+    const entry = m.entry ?? (await this.price(m.asset));
+    if (entry === null) return `I couldn't get the ${m.asset} price just now. Send it again with your entry, e.g. "${text.trim()} @ 97000".`;
+    if (m.entry !== null) {
+      const px = await this.price(m.asset);
+      if (px !== null && Math.abs(m.entry / px - 1) > 0.2) return `Entry ${usd(m.entry)} is far from the ${m.asset} price (${usd(px)}). Send it again with the right one.`;
+    }
+    const p: Position = {
+      asset: m.asset, side: m.side, leverage: m.leverage, entry, openedAt: sentAt,
+      endsAt: m.minutes === null ? null : sentAt + m.minutes * MIN,
+      checkedTo: Math.ceil(sentAt / MIN) * MIN, told: [], messageId,
+    };
+    this.open.push(p);
+    this.save();
+    const liq = roughLiq(p);
+    const parts = [`📝 Logged: ${describe(p)}${p.endsAt === null ? "" : `, ends ${hhmm(p.endsAt)} UTC`}.`];
+    if (liq !== null) parts.push(`Rough liquidation ${usd(liq)} (a ${(100 / p.leverage!).toFixed(1)}% move against you); the real one is closer because of fees and margin. I'll warn you at halfway and at 80%.`);
+    if (p.leverage === null) parts.push("I'll tell you how it ended.");
+    parts.push('Send "closed" when you\'re out.');
+    return parts.join("\n");
+  }
+
+  /** Check every open position. Returns what to say, with the message to answer under. */
+  async check(now: number): Promise<{ replyTo: number; text: string }[]> {
+    const out: { replyTo: number; text: string }[] = [];
+    const cache = new Map<string, Candle[]>();
+    for (const p of [...this.open]) {
+      const limit = Math.min(1000, Math.ceil((now - p.checkedTo) / MIN) + 5);
+      const key = `${p.asset}:${limit}`;
+      let bars = cache.get(key);
+      if (bars === undefined) {
+        try {
+          bars = await this.bars(`${p.asset}USDT`, limit);
+        } catch {
+          continue; // checkedTo hasn't moved, so nothing is skipped
+        }
+        cache.set(key, bars);
+      }
+      const r = checkPosition(p, bars, now);
+      this.open = r.done ? this.open.filter((x) => x !== p) : this.open.map((x) => (x === p ? r.next : x));
+      for (const text of r.messages) out.push({ replyTo: p.messageId, text });
+    }
+    this.save();
+    return out;
+  }
+}

@@ -1,0 +1,271 @@
+═══════ Speed Markets losing bursts → bet the retrace · BTC · Arbitrum ═══════
+source: Arbitrum event logs via https://arb1.arbitrum.io/rpc, SpeedMarketsAMM 0x02D0123a89Ae6ef27419d5EBb158d1ED4Cf24FA3, to block 535843832
+        address from Thales' published deployments (npm @thales-dao/contracts, scripts/deployments.json, arbitrumOne)
+bets: 35221 BTC single bets · 2023-08-07 12:03 → 2026-12-23 01:47 UTC · 1495 distinct wallets
+      UP 18534 · DOWN 16687 · expiry ≤ 15m: 30187 (13155 lost) · outcome known: 35221
+      USDC/USDT bets only (0 of them USDT); 930 bets in other collateral left out · buy-in median $8.77, 95th pct $178.95, max $500.00
+outcomes in this run: okx 1m price at the minute nearest expiry vs the bet's strike (PRIMARY run)
+      feed outcome matches the on-chain result on 80.4% of 35220 (short bets: 78.0% of 30186)
+prices: BTCUSDT from FEED_SOURCE=okx, 1777122 × 1m, 355485 × 5m bars
+grid (fixed in advance): counting all wallets / single wallet × W 60/120m × N 5/10/20; quiet 15m; holds 30/60/120m
+control: up to 10 nearest bars with a same-sign W-move 0.8–1.25× the signal's and no burst; controls overlap, so their floor is optimistic
+halves/thirds: equal calendar slices of 2023-08-07 00:00 → 2026-12-23 02:40
+chained (multi-leg) bets on ChainedSpeedMarketsAMM 0xe92B4c614b04c239d30c31A7ea1290AdDCb8217D: 2039 (all assets), left out: legs mix directions
+breakeven 52.6% · cells show win rate (Wilson 95% floor) n
+
+Signals per cell (bet side = losers' side):
+  all    W= 60m N= 5    627 signals  (UP 255 · DOWN 372)
+  all    W= 60m N=10    112 signals  (UP 52 · DOWN 60)
+  all    W= 60m N=20     17 signals  (UP 5 · DOWN 12)
+  all    W=120m N= 5   1281 signals  (UP 522 · DOWN 759)
+  all    W=120m N=10    351 signals  (UP 147 · DOWN 204)
+  all    W=120m N=20     73 signals  (UP 36 · DOWN 37)
+  wallet W= 60m N= 5    611 signals  (UP 261 · DOWN 350)
+  wallet W= 60m N=10     96 signals  (UP 40 · DOWN 56)
+  wallet W= 60m N=20      7 signals  (UP 0 · DOWN 7)
+  wallet W=120m N= 5   1155 signals  (UP 504 · DOWN 651)
+  wallet W=120m N=10    313 signals  (UP 134 · DOWN 179)
+  wallet W=120m N=20     41 signals  (UP 12 · DOWN 29)
+
+── mode all · W 60m · N 5 · 627 signals ──
+  bet UP   H= 30m  all 46.7% (40.6%) n=255        control 52.6% (50.6%) n=2544      
+      halves 43.1% (31.8%) n=65 | 47.9% (40.9%) n=190
+      thirds 43.5% (31.9%) n=62 | 45.1% (36.9%) n=133 | 53.3% (40.9%) n=60
+  bet UP   H= 60m  all 53.3% (47.2%) n=255        control 51.6% (49.7%) n=2544      
+      halves 43.1% (31.8%) n=65 | 56.8% (49.7%) n=190
+      thirds 41.9% (30.5%) n=62 | 53.4% (44.9%) n=133 | 65.0% (52.4%) n=60
+  bet UP   H=120m  all 52.9% (46.8%) n=255        control 55.4% (53.5%) n=2544      
+      halves 49.2% (37.5%) n=65 | 54.2% (47.1%) n=190
+      thirds 48.4% (36.4%) n=62 | 54.1% (45.7%) n=133 | 55.0% (42.5%) n=60
+  bet DOWN H= 30m  all 48.4% (43.4%) n=372        control 51.6% (50.0%) n=3720      
+      halves 45.8% (33.7%) n=59 | 48.9% (43.4%) n=313
+      thirds 46.3% (33.7%) n=54 | 57.1% (42.2%) n=42 | 47.5% (41.6%) n=276
+  bet DOWN H= 60m  all 48.9% (43.9%) n=372        control 51.0% (49.4%) n=3720      
+      halves 35.6% (24.6%) n=59 | 51.4% (45.9%) n=313
+      thirds 38.9% (27.0%) n=54 | 52.4% (37.7%) n=42 | 50.4% (44.5%) n=276
+  bet DOWN H=120m  all 50.8% (45.7%) n=372        control 51.9% (50.3%) n=3720      
+      halves 45.8% (33.7%) n=59 | 51.8% (46.2%) n=313
+      thirds 46.3% (33.7%) n=54 | 47.6% (33.4%) n=42 | 52.2% (46.3%) n=276
+
+── mode all · W 60m · N 10 · 112 signals ──
+  bet UP   H= 30m  all 48.1% (35.1%) n=52         control 50.0% (45.7%) n=520       
+      halves 66.7% (20.8%) n=3 | 46.9% (33.7%) n=49
+      thirds 66.7% (20.8%) n=3 | 40.0% (25.6%) n=35 | 64.3% (38.8%) n=14
+  bet UP   H= 60m  all 46.2% (33.3%) n=52         control 54.0% (49.7%) n=520       
+      halves 66.7% (20.8%) n=3 | 44.9% (31.9%) n=49
+      thirds 66.7% (20.8%) n=3 | 40.0% (25.6%) n=35 | 57.1% (32.6%) n=14
+  bet UP   H=120m  all 50.0% (36.9%) n=52         control 58.5% (54.2%) n=520       
+      halves 66.7% (20.8%) n=3 | 49.0% (35.6%) n=49
+      thirds 66.7% (20.8%) n=3 | 54.3% (38.2%) n=35 | 35.7% (16.3%) n=14
+  bet DOWN H= 30m  all 46.7% (34.6%) n=60         control 49.8% (45.8%) n=600       
+      halves 50.0% (15.0%) n=4 | 46.4% (34.0%) n=56
+      thirds 50.0% (15.0%) n=4 | 75.0% (30.1%) n=4 | 44.2% (31.6%) n=52
+  bet DOWN H= 60m  all 46.7% (34.6%) n=60         control 49.3% (45.3%) n=600       
+      halves 50.0% (15.0%) n=4 | 46.4% (34.0%) n=56
+      thirds 50.0% (15.0%) n=4 | 50.0% (15.0%) n=4 | 46.2% (33.3%) n=52
+  bet DOWN H=120m  all 48.3% (36.2%) n=60         control 45.5% (41.6%) n=600       
+      halves 25.0% (4.6%) n=4 | 50.0% (37.3%) n=56
+      thirds 25.0% (4.6%) n=4 | 50.0% (15.0%) n=4 | 50.0% (36.9%) n=52
+
+── mode all · W 60m · N 20 · 17 signals ──
+  bet UP   H= 30m  all 20.0% (3.6%) n=5           control 38.0% (25.9%) n=50        
+      halves — | 20.0% (3.6%) n=5
+      thirds — | 20.0% (3.6%) n=5 | —
+  bet UP   H= 60m  all 100.0% (56.6%) n=5         control 44.0% (31.2%) n=50        
+      halves — | 100.0% (56.6%) n=5
+      thirds — | 100.0% (56.6%) n=5 | —
+  bet UP   H=120m  all 60.0% (23.1%) n=5          control 46.0% (33.0%) n=50        
+      halves — | 60.0% (23.1%) n=5
+      thirds — | 60.0% (23.1%) n=5 | —
+  bet DOWN H= 30m  all 50.0% (25.4%) n=12         control 48.3% (39.6%) n=120       
+      halves 0.0% (0.0%) n=1 | 54.5% (28.0%) n=11
+      thirds 0.0% (0.0%) n=1 | 100.0% (20.7%) n=1 | 50.0% (23.7%) n=10
+  bet DOWN H= 60m  all 50.0% (25.4%) n=12         control 45.0% (36.4%) n=120       
+      halves 0.0% (0.0%) n=1 | 54.5% (28.0%) n=11
+      thirds 0.0% (0.0%) n=1 | 0.0% (0.0%) n=1 | 60.0% (31.3%) n=10
+  bet DOWN H=120m  all 58.3% (32.0%) n=12         control 42.5% (34.0%) n=120       
+      halves 0.0% (0.0%) n=1 | 63.6% (35.4%) n=11
+      thirds 0.0% (0.0%) n=1 | 100.0% (20.7%) n=1 | 60.0% (31.3%) n=10
+
+── mode all · W 120m · N 5 · 1281 signals ──
+  bet UP   H= 30m  all 48.5% (44.2%) n=522        control 53.1% (51.7%) n=5220      
+      halves 48.2% (40.7%) n=166 | 48.6% (43.4%) n=356
+      thirds 48.1% (40.5%) n=160 | 47.7% (41.4%) n=235 | 50.4% (41.8%) n=127
+  bet UP   H= 60m  all 50.4% (46.1%) n=522        control 55.2% (53.9%) n=5220      
+      halves 46.4% (39.0%) n=166 | 52.2% (47.1%) n=356
+      thirds 45.6% (38.1%) n=160 | 51.1% (44.7%) n=235 | 55.1% (46.4%) n=127
+  bet UP   H=120m  all 51.9% (47.6%) n=522        control 56.0% (54.7%) n=5220      
+      halves 47.0% (39.5%) n=166 | 54.2% (49.0%) n=356
+      thirds 46.9% (39.3%) n=160 | 55.3% (48.9%) n=235 | 52.0% (43.3%) n=127
+  bet DOWN H= 30m  all 48.5% (44.9%) n=759        control 53.1% (52.0%) n=7577      
+      halves 54.6% (47.2%) n=174 | 46.7% (42.7%) n=585
+      thirds 56.9% (49.1%) n=160 | 46.4% (37.3%) n=110 | 46.2% (41.8%) n=489
+  bet DOWN H= 60m  all 47.7% (44.2%) n=759        control 53.2% (52.1%) n=7577      
+      halves 44.3% (37.1%) n=174 | 48.7% (44.7%) n=585
+      thirds 48.1% (40.5%) n=160 | 43.6% (34.7%) n=110 | 48.5% (44.1%) n=489
+  bet DOWN H=120m  all 52.3% (48.7%) n=759        control 52.5% (51.4%) n=7577      
+      halves 51.1% (43.8%) n=174 | 52.6% (48.6%) n=585
+      thirds 54.4% (46.6%) n=160 | 45.5% (36.5%) n=110 | 53.2% (48.7%) n=489
+
+── mode all · W 120m · N 10 · 351 signals ──
+  bet UP   H= 30m  all 47.6% (39.7%) n=147        control 48.4% (45.9%) n=1470      
+      halves 52.6% (31.7%) n=19 | 46.9% (38.4%) n=128
+      thirds 52.6% (31.7%) n=19 | 46.2% (37.0%) n=106 | 50.0% (30.7%) n=22
+  bet UP   H= 60m  all 49.7% (41.7%) n=147        control 51.1% (48.5%) n=1470      
+      halves 52.6% (31.7%) n=19 | 49.2% (40.7%) n=128
+      thirds 52.6% (31.7%) n=19 | 50.0% (40.6%) n=106 | 45.5% (26.9%) n=22
+  bet UP   H=120m  all 48.3% (40.4%) n=147        control 52.8% (50.2%) n=1470      
+      halves 47.4% (27.3%) n=19 | 48.4% (40.0%) n=128
+      thirds 47.4% (27.3%) n=19 | 51.9% (42.5%) n=106 | 31.8% (16.4%) n=22
+  bet DOWN H= 30m  all 48.5% (41.8%) n=204        control 51.7% (49.5%) n=2033      
+      halves 50.0% (28.0%) n=16 | 48.4% (41.4%) n=188
+      thirds 50.0% (28.0%) n=16 | 52.2% (33.0%) n=23 | 47.9% (40.4%) n=165
+  bet DOWN H= 60m  all 53.4% (46.6%) n=204        control 51.9% (49.8%) n=2033      
+      halves 56.3% (33.2%) n=16 | 53.2% (46.1%) n=188
+      thirds 56.3% (33.2%) n=16 | 52.2% (33.0%) n=23 | 53.3% (45.7%) n=165
+  bet DOWN H=120m  all 53.9% (47.1%) n=204        control 49.0% (46.9%) n=2033      
+      halves 43.8% (23.1%) n=16 | 54.8% (47.6%) n=188
+      thirds 43.8% (23.1%) n=16 | 56.5% (36.8%) n=23 | 54.5% (46.9%) n=165
+
+── mode all · W 120m · N 20 · 73 signals ──
+  bet UP   H= 30m  all 50.0% (34.5%) n=36         control 54.7% (49.6%) n=360       
+      halves — | 50.0% (34.5%) n=36
+      thirds — | 50.0% (34.5%) n=36 | —
+  bet UP   H= 60m  all 58.3% (42.2%) n=36         control 52.8% (47.6%) n=360       
+      halves — | 58.3% (42.2%) n=36
+      thirds — | 58.3% (42.2%) n=36 | —
+  bet UP   H=120m  all 58.3% (42.2%) n=36         control 52.2% (47.1%) n=360       
+      halves — | 58.3% (42.2%) n=36
+      thirds — | 58.3% (42.2%) n=36 | —
+  bet DOWN H= 30m  all 43.2% (28.7%) n=37         control 53.0% (47.9%) n=370       
+      halves 0.0% (0.0%) n=2 | 45.7% (30.5%) n=35
+      thirds 0.0% (0.0%) n=2 | 60.0% (23.1%) n=5 | 43.3% (27.4%) n=30
+  bet DOWN H= 60m  all 54.1% (38.4%) n=37         control 55.9% (50.9%) n=370       
+      halves 0.0% (0.0%) n=2 | 57.1% (40.9%) n=35
+      thirds 0.0% (0.0%) n=2 | 40.0% (11.8%) n=5 | 60.0% (42.3%) n=30
+  bet DOWN H=120m  all 48.6% (33.4%) n=37         control 49.2% (44.1%) n=370       
+      halves 0.0% (0.0%) n=2 | 51.4% (35.6%) n=35
+      thirds 0.0% (0.0%) n=2 | 40.0% (11.8%) n=5 | 53.3% (36.1%) n=30
+
+── mode wallet · W 60m · N 5 · 611 signals ──
+  bet UP   H= 30m  all 48.3% (42.3%) n=261        control 50.1% (48.2%) n=2606      
+      halves 52.3% (37.9%) n=44 | 47.5% (40.9%) n=217
+      thirds 53.7% (38.7%) n=41 | 45.0% (37.7%) n=169 | 54.9% (41.4%) n=51
+  bet UP   H= 60m  all 55.9% (49.9%) n=261        control 49.9% (48.0%) n=2606      
+      halves 56.8% (42.2%) n=44 | 55.8% (49.1%) n=217
+      thirds 56.1% (41.0%) n=41 | 52.7% (45.2%) n=169 | 66.7% (53.0%) n=51
+  bet UP   H=120m  all 58.2% (52.2%) n=261        control 52.3% (50.4%) n=2606      
+      halves 54.5% (40.1%) n=44 | 59.0% (52.3%) n=217
+      thirds 53.7% (38.7%) n=41 | 59.8% (52.2%) n=169 | 56.9% (43.3%) n=51
+  bet DOWN H= 30m  all 47.1% (42.0%) n=350        control 51.8% (50.2%) n=3500      
+      halves 41.3% (28.3%) n=46 | 48.0% (42.5%) n=304
+      thirds 41.5% (27.8%) n=41 | 52.4% (37.7%) n=42 | 47.2% (41.3%) n=267
+  bet DOWN H= 60m  all 47.4% (42.3%) n=350        control 50.6% (48.9%) n=3500      
+      halves 39.1% (26.4%) n=46 | 48.7% (43.1%) n=304
+      thirds 43.9% (29.9%) n=41 | 40.5% (27.0%) n=42 | 49.1% (43.1%) n=267
+  bet DOWN H=120m  all 51.1% (45.9%) n=350        control 50.7% (49.1%) n=3500      
+      halves 47.8% (34.1%) n=46 | 51.6% (46.0%) n=304
+      thirds 48.8% (34.3%) n=41 | 42.9% (29.1%) n=42 | 52.8% (46.8%) n=267
+
+── mode wallet · W 60m · N 10 · 96 signals ──
+  bet UP   H= 30m  all 57.5% (42.2%) n=40         control 52.3% (47.4%) n=400       
+      halves 66.7% (20.8%) n=3 | 56.8% (40.9%) n=37
+      thirds 66.7% (20.8%) n=3 | 50.0% (31.4%) n=24 | 69.2% (42.4%) n=13
+  bet UP   H= 60m  all 65.0% (49.5%) n=40         control 52.5% (47.6%) n=400       
+      halves 66.7% (20.8%) n=3 | 64.9% (48.8%) n=37
+      thirds 66.7% (20.8%) n=3 | 66.7% (46.7%) n=24 | 61.5% (35.5%) n=13
+  bet UP   H=120m  all 65.0% (49.5%) n=40         control 54.8% (49.9%) n=400       
+      halves 66.7% (20.8%) n=3 | 64.9% (48.8%) n=37
+      thirds 66.7% (20.8%) n=3 | 75.0% (55.1%) n=24 | 46.2% (23.2%) n=13
+  bet DOWN H= 30m  all 42.9% (30.8%) n=56         control 49.3% (45.2%) n=560       
+      halves 66.7% (20.8%) n=3 | 41.5% (29.3%) n=53
+      thirds 66.7% (20.8%) n=3 | 50.0% (9.5%) n=2 | 41.2% (28.8%) n=51
+  bet DOWN H= 60m  all 39.3% (27.6%) n=56         control 47.9% (43.7%) n=560       
+      halves 66.7% (20.8%) n=3 | 37.7% (25.9%) n=53
+      thirds 66.7% (20.8%) n=3 | 0.0% (0.0%) n=2 | 39.2% (27.0%) n=51
+  bet DOWN H=120m  all 50.0% (37.3%) n=56         control 44.1% (40.0%) n=560       
+      halves 33.3% (6.1%) n=3 | 50.9% (37.9%) n=53
+      thirds 33.3% (6.1%) n=3 | 50.0% (9.5%) n=2 | 51.0% (37.7%) n=51
+
+── mode wallet · W 60m · N 20 · 7 signals ──
+  bet UP   H= 30m  all —                          control —                         
+      halves — | —
+      thirds — | — | —
+  bet UP   H= 60m  all —                          control —                         
+      halves — | —
+      thirds — | — | —
+  bet UP   H=120m  all —                          control —                         
+      halves — | —
+      thirds — | — | —
+  bet DOWN H= 30m  all 28.6% (8.2%) n=7           control 48.6% (37.2%) n=70        
+      halves 0.0% (0.0%) n=1 | 33.3% (9.7%) n=6
+      thirds 0.0% (0.0%) n=1 | — | 33.3% (9.7%) n=6
+  bet DOWN H= 60m  all 42.9% (15.8%) n=7          control 35.7% (25.5%) n=70        
+      halves 0.0% (0.0%) n=1 | 50.0% (18.8%) n=6
+      thirds 0.0% (0.0%) n=1 | — | 50.0% (18.8%) n=6
+  bet DOWN H=120m  all 57.1% (25.0%) n=7          control 32.9% (23.0%) n=70        
+      halves 0.0% (0.0%) n=1 | 66.7% (30.0%) n=6
+      thirds 0.0% (0.0%) n=1 | — | 66.7% (30.0%) n=6
+
+── mode wallet · W 120m · N 5 · 1155 signals ──
+  bet UP   H= 30m  all 50.8% (46.4%) n=504        control 52.4% (51.0%) n=5040      
+      halves 53.3% (43.8%) n=105 | 50.1% (45.2%) n=399
+      thirds 53.5% (43.8%) n=99 | 49.0% (43.5%) n=306 | 53.5% (43.8%) n=99
+  bet UP   H= 60m  all 52.4% (48.0%) n=504        control 52.9% (51.5%) n=5040      
+      halves 53.3% (43.8%) n=105 | 52.1% (47.2%) n=399
+      thirds 52.5% (42.8%) n=99 | 51.0% (45.4%) n=306 | 56.6% (46.7%) n=99
+  bet UP   H=120m  all 54.0% (49.6%) n=504        control 53.2% (51.8%) n=5040      
+      halves 47.6% (38.3%) n=105 | 55.6% (50.7%) n=399
+      thirds 47.5% (37.9%) n=99 | 56.9% (51.3%) n=306 | 51.5% (41.8%) n=99
+  bet DOWN H= 30m  all 48.1% (44.3%) n=651        control 53.7% (52.5%) n=6496      
+      halves 49.6% (40.9%) n=123 | 47.7% (43.5%) n=528
+      thirds 51.3% (42.2%) n=113 | 47.7% (38.7%) n=111 | 47.3% (42.6%) n=427
+  bet DOWN H= 60m  all 47.9% (44.1%) n=651        control 53.6% (52.4%) n=6496      
+      halves 47.2% (38.6%) n=123 | 48.1% (43.9%) n=528
+      thirds 51.3% (42.2%) n=113 | 45.9% (37.0%) n=111 | 47.5% (42.8%) n=427
+  bet DOWN H=120m  all 52.4% (48.5%) n=651        control 52.9% (51.7%) n=6496      
+      halves 53.7% (44.9%) n=123 | 52.1% (47.8%) n=528
+      thirds 56.6% (47.4%) n=113 | 45.0% (36.1%) n=111 | 53.2% (48.4%) n=427
+
+── mode wallet · W 120m · N 10 · 313 signals ──
+  bet UP   H= 30m  all 50.0% (41.7%) n=134        control 50.0% (47.3%) n=1340      
+      halves 53.3% (30.1%) n=15 | 49.6% (40.8%) n=119
+      thirds 53.3% (30.1%) n=15 | 48.0% (38.6%) n=102 | 58.8% (36.0%) n=17
+  bet UP   H= 60m  all 47.8% (39.5%) n=134        control 51.0% (48.4%) n=1340      
+      halves 53.3% (30.1%) n=15 | 47.1% (38.3%) n=119
+      thirds 53.3% (30.1%) n=15 | 46.1% (36.7%) n=102 | 52.9% (31.0%) n=17
+  bet UP   H=120m  all 52.2% (43.8%) n=134        control 52.4% (49.7%) n=1340      
+      halves 53.3% (30.1%) n=15 | 52.1% (43.2%) n=119
+      thirds 53.3% (30.1%) n=15 | 54.9% (45.2%) n=102 | 35.3% (17.3%) n=17
+  bet DOWN H= 30m  all 48.0% (40.8%) n=179        control 53.1% (50.8%) n=1777      
+      halves 61.5% (35.5%) n=13 | 47.0% (39.5%) n=166
+      thirds 61.5% (35.5%) n=13 | 53.8% (29.1%) n=13 | 46.4% (38.7%) n=153
+  bet DOWN H= 60m  all 49.7% (42.5%) n=179        control 51.0% (48.7%) n=1777      
+      halves 69.2% (42.4%) n=13 | 48.2% (40.7%) n=166
+      thirds 69.2% (42.4%) n=13 | 61.5% (35.5%) n=13 | 47.1% (39.3%) n=153
+  bet DOWN H=120m  all 54.2% (46.9%) n=179        control 48.6% (46.2%) n=1777      
+      halves 53.8% (29.1%) n=13 | 54.2% (46.6%) n=166
+      thirds 53.8% (29.1%) n=13 | 46.2% (23.2%) n=13 | 54.9% (47.0%) n=153
+
+── mode wallet · W 120m · N 20 · 41 signals ──
+  bet UP   H= 30m  all 50.0% (25.4%) n=12         control 46.7% (38.0%) n=120       
+      halves — | 50.0% (25.4%) n=12
+      thirds — | 50.0% (25.4%) n=12 | —
+  bet UP   H= 60m  all 83.3% (55.2%) n=12         control 48.3% (39.6%) n=120       
+      halves — | 83.3% (55.2%) n=12
+      thirds — | 83.3% (55.2%) n=12 | —
+  bet UP   H=120m  all 83.3% (55.2%) n=12         control 52.5% (43.6%) n=120       
+      halves — | 83.3% (55.2%) n=12
+      thirds — | 83.3% (55.2%) n=12 | —
+  bet DOWN H= 30m  all 41.4% (25.5%) n=29         control 53.8% (48.0%) n=290       
+      halves 0.0% (0.0%) n=2 | 44.4% (27.6%) n=27
+      thirds 0.0% (0.0%) n=2 | 100.0% (20.7%) n=1 | 42.3% (25.5%) n=26
+  bet DOWN H= 60m  all 44.8% (28.4%) n=29         control 56.9% (51.1%) n=290       
+      halves 0.0% (0.0%) n=2 | 48.1% (30.7%) n=27
+      thirds 0.0% (0.0%) n=2 | 0.0% (0.0%) n=1 | 50.0% (32.1%) n=26
+  bet DOWN H=120m  all 48.3% (31.4%) n=29         control 43.8% (38.2%) n=290       
+      halves 0.0% (0.0%) n=2 | 51.9% (34.0%) n=27
+      thirds 0.0% (0.0%) n=2 | 100.0% (20.7%) n=1 | 50.0% (32.1%) n=26
+
+Cells clearing breakeven at the 95% floor in both halves AND every third: none
+═══════════════════════════════════
