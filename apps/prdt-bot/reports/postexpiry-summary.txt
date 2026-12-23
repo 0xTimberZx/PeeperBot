@@ -1,0 +1,72 @@
+Post-expiry check — "the market keeps rolling my way right after my 30-minute trade expires"
+Research only. Generated 2026-12-23. Prices: OKX 5m closes (FEED_SOURCE=okx). Moves are in the
+bet's direction (all fade calls are bets UP, so "+" means price rose). 95% Wilson intervals on rates.
+Detail: postexpiry-recent540d.txt, postexpiry-older540d.txt, postexpiry-live-alerts.txt.
+
+Calls tested
+  backtest  every trade of the live fade rule, BTC + ETH, two separate 540-day windows:
+            2025-07-01 → 2026-12-23 (BTC 1212, ETH 1290) and 2024-01-08 → 2025-07-01 (BTC 1527, ETH 1603)
+  live      284 alerts the fade-watch job actually sent, 2026-11-10 → 2026-12-22 (142 BTC, 142 ETH),
+            read from all 303 fade-watch job logs. The bot's own journal lists 249: cache misses on
+            Nov 13, 14 and 23 wiped it, and it was only partly rebuilt.
+  BTC and ETH calls often fire on the same bar, so pooled BTC+ETH figures overstate precision.
+  The per-symbol rows in the detail files are the honest intervals.
+
+1+2. After a LOST call, did the next 30m go the bet's way?
+                          after a LOST call           after a WON call           clock-matched random
+  backtest BTC recent     54.7% [50.4–58.9] n=523     51.4% [47.6–55.1] n=689    50.1%
+  backtest ETH recent     54.9% [50.7–59.0] n=552     50.9% [47.3–54.5] n=738    50.4%
+  backtest BTC older      54.8% [51.0–58.5] n=672     54.7% [51.4–58.0] n=855    50.8%
+  backtest ETH older      58.0% [54.3–61.5] n=723     52.4% [49.1–55.7] n=880    50.9%
+  backtest pooled         55.7% [53.7–57.7] n=2470    52.5% [50.7–54.2] n=3162   ~50.5%
+  live BTC                37.9% [26.6–50.8] n=58      46.4% [36.2–57.0] n=84     47.2%
+  live ETH                46.7% [34.6–59.1] n=60      46.3% [36.0–57.1] n=82     49.6%
+  live pooled             42.4% [33.8–51.4] n=118     46.4% [39.0–54.0] n=166
+  Unconditional drift: 30m up-share 49.9–50.8% across the windows, mean move under ±0.005%.
+
+  Size of the move (next 30m after a lost call, minus random windows at the same hour:minute):
+    backtest  +0.025% ±0.051 · +0.019% ±0.065 · +0.025% ±0.049 · +0.027% ±0.066   (none significant alone)
+    live      −0.029% ±0.238 (BTC) · −0.010% ±0.236 (ETH)
+    Compare: the bet window itself moves 0.44–0.64% on a lost call. The post-loss tilt is about
+    1/20th of that: a slightly better than even chance, worth a few hundredths of a percent.
+
+3. Size: mean |move| in the 30m after the settle
+    The next 30m is 0.34–0.57% (absolute), against 0.40–0.80% in the bet window and 0.23–0.35% for
+    random windows at the same hour:minute. So the market stays volatile after a fade call (the
+    after-settle move is bigger than random, though smaller than the bet window itself). Lost calls
+    see the biggest after-moves because they are the most volatile calls. These big moves go both
+    ways, so any one of them can feel like "it ran right after expiry".
+
+4. Clock effect
+    Random windows really do move more at 13:30–14:30 UTC: 0.34–0.47% vs 0.21–0.33% at other
+    times. :00/:30 settles and settles at or just before 00/08/16 UTC show no extra movement for
+    random windows. The post-loss tilt does NOT come from those times: in the backtest, lost calls
+    settling 13:30–14:30 went the bet's way only 43.6–56.5% of the time (n=19–39), below the rate
+    at other times. The funding-hour and :00/:30 slices are mixed and too small to separate.
+    Clock times explain how big the moves are, not which way they go.
+
+5. Would a 60m bet have done better on the same calls? (PRDT 1.9×, breakeven 52.6%, flat = loss)
+                          30m win / EV              60m win / EV              lost→would win | won→would lose
+  backtest BTC recent     56.8% / +8.0%             54.0% / +2.7%             114 | 148
+  backtest ETH recent     57.2% / +8.7%             55.1% / +4.7%             116 | 143
+  backtest BTC older      56.0% / +6.4%             54.5% / +3.5%             158 | 181
+  backtest ETH older      54.9% / +4.3%             56.5% / +7.3%             200 | 175
+  backtest pooled         56.1% [54.8–57.4]         55.1% [53.8–56.4]
+  live BTC                59.2% / +12.4%            44.4% / −15.7%              5 | 26
+  live ETH                57.7% / +9.7%             49.3% / −6.3%              10 | 22
+  live pooled             58.5% [52.6–64.0]         46.8% [41.1–52.6]
+
+Verdict
+  - In the backtest there IS a small "keeps going your way after a loss" tilt: about 55–58% vs
+    about 50% for random windows at the same clock time, and it shows in both 540-day windows.
+    It is not a clock effect. It is the same mean reversion the fade bets on, still playing out
+    after a dump that went deeper during the bet. But it is tiny: on average +0.02–0.03%, which
+    is statistically zero. After WON calls the rate is also slightly above even (52.5%).
+  - In the live calls the impression does not hold. After a loss, price went the bet's way 42% of
+    the time (n=118). That is below even, though the sample is small.
+  - Holding 60m instead of 30m is NOT better. It lost win rate in 3 of the 4 backtest slices and in
+    both live sets (live: 58.5% → 46.8%, below breakeven). Holding longer turns more winners into
+    losers than losers into winners. The memorable "if only I'd held" losses are real, but the
+    "glad it ended" wins outnumber them.
+  - Practical takeaway: keep the 30m bet. The after-expiry runs you remember are the after-dump
+    volatility (big moves both ways), not a direction you can bet on.
