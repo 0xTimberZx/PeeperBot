@@ -49,6 +49,7 @@ import { upDownTrades, upDownStats, formatUpDown, thirdsOf, DEFAULT_UPDOWN_PARAM
 import { vaTrades, formatVa, DEFAULT_VA_PARAMS } from "./analysis/vaBreakout.js";
 import { formatHedge, DEFAULT_HEDGE_PARAMS, HEDGE_SIZES, LEVERAGES, type HedgeTrade } from "./analysis/hedge.js";
 import { findFadeEvents } from "./analysis/fade.js";
+import { buildPairs, clockCalls, formatMiddle, type Call } from "./analysis/middle.js";
 import { alignSeries } from "./analysis/leadLag.js";
 import { scoreBets, CONTROL_K, bars5, formatBursts, isShort, HOLDS, runBurstGrid, GRID_WINDOWS_MIN, GRID_MIN_LOSERS, type BurstBet } from "./analysis/speedBursts.js";
 import { roundsToBets, summarizeRounds } from "./analysis/pancakeBursts.js";
@@ -1413,11 +1414,66 @@ async function cmdHedge(flags: Map<string, string>): Promise<void> {
 }
 
 /**
+ * The middle: a first 30m binary bet, then an OPPOSITE bet for the same expiry
+ * once price has moved g in the first bet's favour within k minutes. Entries:
+ * every fade call (default fade params, bet UP) and, as a control, every 30m on
+ * the clock (UP-first and DOWN-first). Scored on 1m bars from one venue
+ * (FEED_SOURCE, default okx), cached in data/. Research only.
+ *   middle [--days 540] [--skip-days N] [--target BTCUSDT,ETHUSDT] [--entries fade,clock]
+ */
+async function cmdMiddle(flags: Map<string, string>): Promise<void> {
+  const cfg = loadConfig();
+  const lead = (flags.get("lead") ?? cfg.signalSymbol ?? "COREUSDT").toUpperCase();
+  const targets = (flags.get("target") ?? "BTCUSDT,ETHUSDT").toUpperCase().split(",").filter((x) => x.length > 0);
+  const entries = (flags.get("entries") ?? "fade,clock").toLowerCase().split(",");
+  const days = Number(flags.get("days") ?? 540);
+  const skipDays = Number(flags.get("skip-days") ?? 0);
+  const count = Math.ceil((days * 1440) / 5);
+  const end = Math.floor((Date.now() - skipDays * 86_400_000) / 300_000) * 300_000;
+  const start = end - days * 86_400_000;
+  const source = (process.env.FEED_SOURCE ?? "okx").trim().toLowerCase();
+
+  let leadCandles: Candle[] = [];
+  const fade5m: Candle[][] = [];
+  if (entries.includes("fade")) {
+    console.error(`[middle] fetching ${count} × 5m bars each for ${[lead, ...targets].join(", ")}…`);
+    leadCandles = await fetchHistory({ symbol: lead, interval: "5m", count, endTime: end });
+    for (const symbol of targets) fade5m.push(await fetchHistory({ symbol, interval: "5m", count, endTime: end }));
+  }
+
+  for (let k = 0; k < targets.length; k++) {
+    const symbol = targets[k]!;
+    const c1 = await fetchSpan(symbol, "1m", start - 60_000, end + 31 * 60_000, `data/candles-${symbol}-1m.json`, [source]);
+    const closeAt = new Map<number, number>();
+    for (const c of c1) closeAt.set(c.openTime + 60_000, c.close);
+    const expected = Math.round((end - start) / 60_000);
+    const have = c1.filter((c) => c.openTime >= start && c.openTime < end).length;
+    console.log(`\n${symbol} 1m bars from ${source}: ${have} of ${expected} minutes in the window (${((have / expected) * 100).toFixed(2)}%)`);
+    if (have < expected * 0.95) throw new Error(`[middle] ${symbol}: only ${have}/${expected} 1m bars from ${source} — stopping rather than guessing`);
+    const refPrice = c1[c1.length - 1]?.close ?? 0;
+    const sets: { label: string; calls: Call[] }[] = [];
+    if (entries.includes("fade")) {
+      const { lead: l, btc: tgt } = alignSeries(leadCandles, fade5m[k]!);
+      const events = findFadeEvents(l, tgt, DEFAULT_FADE_PARAMS).filter((e) => e.time + 1 >= start && e.time + 1 < end);
+      sets.push({ label: `${lead} dump-fade calls (UP first) → ${symbol}`, calls: events.map((e) => ({ time: e.time + 1, bet: e.bet })) });
+    }
+    if (entries.includes("clock")) {
+      sets.push({ label: `every 30m on the clock, UP first · ${symbol}`, calls: clockCalls(start, end - 30 * 60_000, "UP") });
+      sets.push({ label: `every 30m on the clock, DOWN first · ${symbol}`, calls: clockCalls(start, end - 30 * 60_000, "DOWN") });
+    }
+    for (const set of sets) {
+      const { pairs, skipped } = buildPairs(closeAt, set.calls);
+      console.log("\n" + formatMiddle(pairs, { label: set.label, from: start, to: end, skipped, refPrice }));
+    }
+  }
+}
+
+/**
  * Candles covering [from, to], fetched as 30-day chunks a few at a time (long
  * 1m histories are thousands of pages), merged and cached in `cachePath`.
  * A cache that already covers the span is reused as is.
  */
-async function fetchSpan(symbol: string, interval: Interval, from: number, to: number, cachePath: string): Promise<Candle[]> {
+async function fetchSpan(symbol: string, interval: Interval, from: number, to: number, cachePath: string, sources?: readonly string[]): Promise<Candle[]> {
   const step = intervalMs(interval);
   const byTime = new Map<number, Candle>();
   try {
@@ -1438,7 +1494,7 @@ async function fetchSpan(symbol: string, interval: Interval, from: number, to: n
   let done = 0;
   const worker = async (): Promise<void> => {
     for (let j = jobs.shift(); j !== undefined; j = jobs.shift()) {
-      for (const c of await fetchHistory({ symbol, interval, count: j.count, endTime: j.end })) byTime.set(c.openTime, c);
+      for (const c of await fetchHistory({ symbol, interval, count: j.count, endTime: j.end, ...(sources ? { sources } : {}) })) byTime.set(c.openTime, c);
       console.error(`[speedbursts] ${symbol} ${interval}: chunk ${++done} done`);
     }
   };
@@ -2057,6 +2113,9 @@ async function main(): Promise<void> {
     case "hedge":
       await cmdHedge(flags);
       break;
+    case "middle":
+      await cmdMiddle(flags);
+      break;
     case "speedspam":
       await cmdSpeedSpam(flags);
       break;
@@ -2119,6 +2178,7 @@ async function main(): Promise<void> {
           `  peeperbot fade      [--lead COREUSDT] [--target BTCUSDT,ETHUSDT] [--days 180] [--side dump|pump|both]\n` +
           `                     #   [--window 30] [--hold 30] [--lead-move 1.5] [--own-move 0.15] [--skip-days 0] [--invert-lead]\n` +
           `                     # backtest: lead + major dumped together → bet the major bounces\n` +
+          `  peeperbot middle    [--days 540] [--skip-days N] [--target BTCUSDT,ETHUSDT] [--entries fade,clock]\n` +
           `  peeperbot hedge     [--days 540] [--skip-days N] [--target BTCUSDT,ETHUSDT] [--h 0,0.25,0.5,1,2,5] [--lev 5,10,25,50,100,400]\n` +
           `                     # research: a leveraged perp opposite each fade call, closed at expiry — does it help?\n` +
           `  peeperbot band     [--days 540] [--prox 0.2] [--tol 0.2] [--hours 24] [--hold 30]\n` +
