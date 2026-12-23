@@ -86,7 +86,7 @@ export interface Position {
   endsAt: number | null;
   /** Bars before this were already checked (ms). */
   checkedTo: number;
-  told: ("half" | "near")[];
+  told: ("fifth" | "half" | "near")[];
   /** Your message, to answer under it. */
   messageId: number;
 }
@@ -106,7 +106,29 @@ export const describe = (p: Position): string =>
 const gain = (p: Position, px: number): number => (p.side === "LONG" ? px / p.entry - 1 : 1 - px / p.entry);
 
 /** One look at a position with the 1m bars since it was last checked. */
-export function checkPosition(p: Position, bars: readonly Candle[], now: number): { messages: string[]; done: boolean; next: Position } {
+/** At this leverage and above, warnings start at 20% of the way and can suggest a cover bet. */
+export const COVER_MIN_LEVERAGE = 80;
+
+/**
+ * The cover idea for a high-leverage position heading toward liquidation: a
+ * longer timed bet the other way, which pays if the move keeps going. Plainly
+ * labelled untested; the bet wins on any finish past the current price, not
+ * only at the liquidation level.
+ */
+export function coverHint(p: Position, price: number, liq: number): string {
+  const bet = p.side === "LONG" ? "DOWN" : "UP";
+  return (
+    `💡 No timed bet open. If you want cover: a ${bet} bet of 1–4h from ${usd(price)} pays if ${p.asset} keeps heading toward your liquidation (${usd(liq)}). ` +
+    `It wins on any finish ${bet === "DOWN" ? "below" : "above"} ${usd(price)}, not only at liquidation. Untested idea, and a coin flip on its own: size it small.`
+  );
+}
+
+export function checkPosition(
+  p: Position,
+  bars: readonly Candle[],
+  now: number,
+  opts: { suggestCover?: boolean } = {}
+): { messages: string[]; done: boolean; next: Position } {
   const next: Position = { ...p, told: [...p.told] };
   const messages: string[] = [];
   const limit = p.endsAt === null ? now : Math.min(now, p.endsAt);
@@ -120,11 +142,15 @@ export function checkPosition(p: Position, bars: readonly Candle[], now: number)
     if (used >= 1) {
       return { messages: [`🛑 ${describe(p)}: price traded through the rough liquidation level (${usd(liq)}). Check the position on your exchange. I've stopped following it.`], done: true, next };
     }
-    const stage = used >= 0.8 ? "near" : used >= 0.5 ? "half" : null;
-    if (stage !== null && !next.told.includes(stage) && !next.told.includes("near")) {
+    const high = p.leverage !== null && p.leverage >= COVER_MIN_LEVERAGE;
+    const stage = used >= 0.8 ? "near" : used >= 0.5 ? "half" : high && used >= 0.2 ? "fifth" : null;
+    const rank = { fifth: 1, half: 2, near: 3 } as const;
+    const highest = Math.max(0, ...next.told.map((t) => rank[t]));
+    if (stage !== null && rank[stage] > highest) {
       next.told.push(stage);
       messages.push(
-        `⚠️ ${describe(p)}: price reached ${usd(worst)}, ${(used * 100).toFixed(0)}% of the way to rough liquidation (${usd(liq)}). The real level is closer because of fees and margin.`
+        `⚠️ ${describe(p)}: price reached ${usd(worst)}, ${(used * 100).toFixed(0)}% of the way to rough liquidation (${usd(liq)}). The real level is closer because of fees and margin.` +
+          (high && opts.suggestCover === true ? `\n${coverHint(p, last!.close, liq)}` : "")
       );
     }
   }
@@ -220,7 +246,7 @@ export class PositionBook {
       const px = await this.price(p.asset);
       const verb = m.leverage < was ? "Reduced" : m.leverage > was ? "Raised" : "Kept";
       const parts = [`🔧 ${verb}: ${p.asset} ${p.side} ${was}x → ${m.leverage}x, entry ${usd(p.entry)}.`];
-      if (liq !== null) parts.push(`Rough liquidation now ${usd(liq)} (a ${(100 / m.leverage).toFixed(1)}% move from entry)${px === null ? "" : `; ${p.asset} is ${usd(px)}`}. The real level depends on your exchange's margin and fees. I'll warn you again at halfway and at 80%.`);
+      if (liq !== null) parts.push(`Rough liquidation now ${usd(liq)} (a ${(100 / m.leverage).toFixed(1)}% move from entry)${px === null ? "" : `; ${p.asset} is ${usd(px)}`}. The real level depends on your exchange's margin and fees. I'll warn you again at ${m.leverage >= COVER_MIN_LEVERAGE ? "20%, " : ""}halfway and at 80%.`);
       return parts.join("\n");
     }
     const entry = m.entry ?? (await this.price(m.asset));
@@ -238,7 +264,7 @@ export class PositionBook {
     this.save();
     const liq = roughLiq(p);
     const parts = [`📝 Logged: ${describe(p)}${p.endsAt === null ? "" : `, ends ${hhmm(p.endsAt)} UTC`}.`];
-    if (liq !== null) parts.push(`Rough liquidation ${usd(liq)} (a ${(100 / p.leverage!).toFixed(1)}% move against you); the real one is closer because of fees and margin. I'll warn you at halfway and at 80%.`);
+    if (liq !== null) parts.push(`Rough liquidation ${usd(liq)} (a ${(100 / p.leverage!).toFixed(1)}% move against you); the real one is closer because of fees and margin. I'll warn you at ${p.leverage! >= COVER_MIN_LEVERAGE ? "20%, " : ""}halfway and at 80%.`);
     if (p.leverage === null) parts.push("I'll tell you how it ended.");
     parts.push('Send "closed" when you\'re out.');
     return parts.join("\n");
@@ -260,7 +286,8 @@ export class PositionBook {
         }
         cache.set(key, bars);
       }
-      const r = checkPosition(p, bars, now);
+      // A cover idea only while no timed bet (a "DTE" play) is logged.
+      const r = checkPosition(p, bars, now, { suggestCover: !this.open.some((x) => x.endsAt !== null) });
       this.open = r.done ? this.open.filter((x) => x !== p) : this.open.map((x) => (x === p ? r.next : x));
       for (const text of r.messages) out.push({ replyTo: p.messageId, text });
     }
