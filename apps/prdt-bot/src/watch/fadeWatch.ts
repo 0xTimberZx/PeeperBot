@@ -707,10 +707,25 @@ export class FadeWatcher {
   }
 
   /** Run the sandwich, position and tip checks if a minute has passed since the last one. Never throws. */
+  /** Extra once-a-minute jobs (e.g. option snapshots). Each must never throw. */
+  private readonly sideTasks: ((now: number) => Promise<unknown>)[] = [];
+
+  /** Run `task` about once a minute alongside the watch. It must handle its own errors. */
+  addSideTask(task: (now: number) => Promise<unknown>): void {
+    this.sideTasks.push(task);
+  }
+
   private async maybeCheckSandwiches(): Promise<void> {
     const now = Date.now();
     if (now < this.nextSandwichCheck) return;
     this.nextSandwichCheck = now + SANDWICH_CHECK_MS;
+    for (const task of this.sideTasks) {
+      try {
+        await task(now);
+      } catch (err) {
+        console.error("[fadewatch] side task failed:", (err as Error).message);
+      }
+    }
     try {
       await this.checkSandwiches(now);
     } catch (err) {

@@ -41,6 +41,7 @@ import { FadeWatcher, FadeJournal, SKIPPED_NOT_NEAR_LOW, TOP_OF_RANGE, confirmJo
 import { AaveHealthMonitor, aaveConfigFrom } from "./watch/aaveHealthRun.js";
 import { FadeOutcomeLog, TelegramInbox, callKey, formatRecord, latestOutcomes, withAutoMissed, yourRecord } from "./watch/fadeReplies.js";
 import { SubscriberStore } from "./watch/subscribers.js";
+import { DeribitOiLogger, snapshotSummary } from "./feed/deribitOptions.js";
 import { ImbalanceWatcher, imbalanceConfigFromEnv } from "./watch/imbalanceWatch.js";
 import { describeGap, describeStats, fmtPrice } from "./analysis/imbalance.js";
 import { analyzeBand, formatBand, DEFAULT_BAND_PARAMS, type BandParams } from "./analysis/band.js";
@@ -844,6 +845,10 @@ async function cmdFadeWatch(flags: Map<string, string>): Promise<void> {
     const p = (x: number): string => `${(x * 100).toFixed(1)}%`;
     console.log(`\n═══════ Fade alerts — live record ═══════`);
     {
+      const d = snapshotSummary(process.env.DERIBIT_LOG_PATH ?? "./data/deribit-oi.jsonl");
+      if (d.n > 0) console.log(`Deribit option snapshots (for the pin test): ${d.n} since ${new Date(d.first!).toISOString().slice(0, 16)}Z`);
+    }
+    {
       const k = process.env.SUBSCRIBER_KEY?.trim();
       if (k) {
         try {
@@ -1010,6 +1015,11 @@ async function cmdFadeWatch(flags: Map<string, string>): Promise<void> {
   }
   console.log(`[fadewatch] direct-message subscribers: ${subscribers === null ? "off (set SUBSCRIBER_KEY to turn on)" : subscribers.list().length}`);
   const watcher = new FadeWatcher(watchCfg, dispatcher, undefined, inbox, imbalance, subscribers);
+  // Hourly Deribit option-positioning snapshots for a later pin test. Logging only. DERIBIT_LOG=off stops it.
+  if ((process.env.DERIBIT_LOG ?? "on").toLowerCase() !== "off" && flags.get("report") !== "true" && flags.get("review") !== "true") {
+    const oi = new DeribitOiLogger(process.env.DERIBIT_LOG_PATH ?? "./data/deribit-oi.jsonl");
+    watcher.addSideTask((now) => oi.maybeSnapshot(now));
+  }
   // The bot's command menu in Telegram. Best-effort: never blocks the watch.
   if (inbox !== null && flags.get("report") !== "true" && flags.get("review") !== "true") {
     await inbox
