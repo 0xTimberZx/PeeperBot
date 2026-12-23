@@ -10,8 +10,12 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { AlertDispatcher } from "../alerts.js";
+import { fetchHistory, type Candle } from "../feed/binance.js";
 import { isShort, type ScoredBet } from "../analysis/speedBursts.js";
-import { DEFAULT_SPAM_PARAMS, formatSpamEvent, spamEvents, type SpamEvent, type SpamParams } from "../analysis/speedSpam.js";
+import {
+  DEFAULT_FOLLOW_PARAMS, DEFAULT_SPAM_PARAMS, followSteps, formatFollow, formatSpamEvent, spamEvents,
+  type FollowParams, type FollowStage, type SpamEvent, type SpamParams,
+} from "../analysis/speedSpam.js";
 import { fetchRecentBets, fillCollateral, isStableBet, type SpeedBet, type SpeedCache } from "../feed/speedMarkets.js";
 
 /** Price at the start of second t (ms) or null if unavailable. */
@@ -40,9 +44,27 @@ export async function liveLost(b: SpeedBet, now: number, price: SecondPrice): Pr
   return b.direction === "UP" ? to <= from : to >= from;
 }
 
+/** An alert being followed. No wallet in it, so it can be written to disk. */
+interface Follow {
+  side: SpamEvent["side"];
+  time: number;
+  since: number;
+  told: FollowStage[];
+}
+
+/** 1m bars from `from` to now. */
+export type MinuteBars = (asset: string, from: number, now: number) => Promise<Candle[]>;
+
+const minuteBars: MinuteBars = async (asset, from, now) =>
+  (await fetchHistory({ symbol: `${asset}USDT`, interval: "1m", count: Math.ceil((now - from) / 60_000) + 2, endTime: now })).filter((c) => c.openTime + 60_000 <= now);
+
 export class SpeedSpamWatcher {
+  private follows: Follow[] = [];
   private cache: SpeedCache | null = null;
   private readonly scored = new Map<string, boolean>();
+  /** Wallet → anonymous key, and when each key+side last alerted. In memory only, never written out. */
+  private readonly keys = new Map<string, number>();
+  private readonly alertedAt = new Map<string, number>();
   /** Events already alerted: side + settle time (no wallet stored). */
   private sent: string[] = [];
 
@@ -55,10 +77,16 @@ export class SpeedSpamWatcher {
     private readonly collateral: (b: SpeedBet[]) => Promise<void> = fillCollateral,
     private readonly price: SecondPrice = okxSecondPrice,
     /** Only alert on events this fresh. */
-    private readonly freshMs = 15 * 60_000
+    private readonly freshMs = 15 * 60_000,
+    private readonly bars: MinuteBars = minuteBars,
+    private readonly follow: FollowParams = DEFAULT_FOLLOW_PARAMS
   ) {
     try {
-      if (statePath !== null) this.sent = (JSON.parse(readFileSync(statePath, "utf8")) as { sent: string[] }).sent;
+      if (statePath !== null) {
+        const st = JSON.parse(readFileSync(statePath, "utf8")) as { sent?: string[]; follows?: Follow[] };
+        this.sent = st.sent ?? [];
+        this.follows = st.follows ?? [];
+      }
     } catch {
       // first run
     }
@@ -70,13 +98,12 @@ export class SpeedSpamWatcher {
     this.cache = await this.recent(this.cache, now - 2 * this.params.windowMs - 15 * 60_000);
     const mine = this.cache.bets.filter((b) => b.asset === this.asset && isShort({ ...b, wallet: 0 }));
     await this.collateral(mine);
-    const keys = new Map<string, number>();
     const bets: ScoredBet[] = [];
     for (const b of mine.filter(isStableBet)) {
       let lost: boolean | null = b.onchainUserWon !== undefined ? !b.onchainUserWon : this.scored.get(b.market) ?? null;
       if (lost === null) lost = await liveLost(b, now, this.price);
       if (lost !== null) this.scored.set(b.market, lost);
-      const wallet = keys.get(b.wallet) ?? keys.set(b.wallet, keys.size).get(b.wallet)!;
+      const wallet = this.keys.get(b.wallet) ?? this.keys.set(b.wallet, this.keys.size).get(b.wallet)!;
       bets.push({ createdAt: b.createdAt, strikeTime: b.strikeTime, strikePrice: b.strikePrice, direction: b.direction, wallet, lost: b.strikeTime <= now ? lost : null });
     }
     return { bets, events: spamEvents(bets, this.params) };
@@ -85,18 +112,47 @@ export class SpeedSpamWatcher {
   /** One poll. Returns the events alerted. */
   async scan(now = Date.now()): Promise<SpamEvent[]> {
     const { events } = await this.look(now);
-    const fresh = events.filter((e) => now - e.time <= this.freshMs && !this.sent.includes(`${e.side}:${e.time}`));
+    // A late on-chain result can shift an event's time; one alert per wallet and side per window regardless.
+    const fresh = events.filter(
+      (e) =>
+        now - e.time <= this.freshMs &&
+        !this.sent.includes(`${e.side}:${e.time}`) &&
+        now - (this.alertedAt.get(`${e.wallet}:${e.side}`) ?? -Infinity) >= this.params.windowMs
+    );
     for (const e of fresh) {
-      await this.dispatcher.dispatch({
-        symbol: `${this.asset}USDT`, timeframeMin: 0, direction: "NONE", confidence: 0, entryPrice: 0,
-        reason: formatSpamEvent(this.asset, e, this.params), strategy: "speed-spam", live: false, ts: now, kind: "info",
-      });
+      await this.send(formatSpamEvent(this.asset, e, this.params), now);
+      this.alertedAt.set(`${e.wallet}:${e.side}`, now);
       this.sent = [...this.sent, `${e.side}:${e.time}`].slice(-200);
+      // One follow-up per side at a time, so two traders in the same move don't double the messages.
+      if (!this.follows.some((f) => f.side === e.side)) this.follows.push({ side: e.side, time: e.time, since: e.since, told: [] });
     }
-    if (fresh.length > 0 && this.statePath !== null) {
-      mkdirSync(dirname(this.statePath), { recursive: true });
-      writeFileSync(this.statePath, JSON.stringify({ sent: this.sent }));
-    }
+    if (fresh.length > 0) this.save();
+    await this.followUp(now);
     return fresh;
+  }
+
+  /** Tell each new step of the moves being followed; drop the finished ones. */
+  private async followUp(now: number): Promise<void> {
+    for (const f of [...this.follows]) {
+      const steps = followSteps(f, await this.bars(this.asset, f.since - 60_000, now), this.follow);
+      const news = steps.filter((x) => !f.told.includes(x.stage));
+      for (const x of news) f.told.push(x.stage);
+      const last = steps[steps.length - 1];
+      const over = last?.stage === "returned" || last?.stage === "ended" || now > f.time + this.follow.periodMs + 5 * 60_000;
+      if (over) this.follows = this.follows.filter((x) => x !== f);
+      if (news.length > 0 || over) this.save();
+      // After a gap several steps can be new at once: only the latest still matters.
+      if (news.length > 0) await this.send(formatFollow(this.asset, f.side, news[news.length - 1]!), now);
+    }
+  }
+
+  private async send(reason: string, ts: number): Promise<void> {
+    await this.dispatcher.dispatch({ symbol: `${this.asset}USDT`, timeframeMin: 0, direction: "NONE", confidence: 0, entryPrice: 0, reason, strategy: "speed-spam", live: false, ts, kind: "info" });
+  }
+
+  private save(): void {
+    if (this.statePath === null) return;
+    mkdirSync(dirname(this.statePath), { recursive: true });
+    writeFileSync(this.statePath, JSON.stringify({ sent: this.sent, follows: this.follows }));
   }
 }

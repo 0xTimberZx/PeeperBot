@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { spamEvents, scoreSpam, formatSpamEvent, DEFAULT_SPAM_PARAMS } from "./speedSpam.js";
+import { spamEvents, scoreSpam, followSteps, followStats, formatSpamEvent, DEFAULT_SPAM_PARAMS } from "./speedSpam.js";
 import { SpeedSpamWatcher, liveLost } from "../watch/speedSpamWatch.js";
 import { USDC, type SpeedBet, type SpeedCache } from "../feed/speedMarkets.js";
 import type { ScoredBet } from "./speedBursts.js";
@@ -14,7 +14,7 @@ const run = (s: string, side: "UP" | "DOWN" = "DOWN", wallet = 1, from = T0): Sc
 
 describe("spam events", () => {
   it("fires when the 5th same-side bet settles at 1 of 5 won, once", () => {
-    expect(spamEvents(run("LLWLLLL"))).toEqual([{ time: T0 + 21 * MIN, side: "DOWN", wins: 1, bets: 5, wallet: 1 }]);
+    expect(spamEvents(run("LLWLLLL"))).toEqual([{ time: T0 + 21 * MIN, side: "DOWN", wins: 1, bets: 5, since: T0, wallet: 1 }]);
   });
   it("includes 1/3 exactly and excludes above 1/3 and below 1/5", () => {
     expect(spamEvents(run("WWLLLL"))).toMatchObject([{ wins: 2, bets: 6 }]);
@@ -53,7 +53,7 @@ describe("live tracker", () => {
     const make = (bets: SpeedBet[]) => {
       const sent: Alert[] = [];
       const recent = async (): Promise<SpeedCache> => ({ address: "", toBlock: 1, bets });
-      return { sent, w: new SpeedSpamWatcher("BTC", { dispatch: async (a: Alert) => void sent.push(a) } as never, null, DEFAULT_SPAM_PARAMS, recent, async () => {}, async () => null) };
+      return { sent, w: new SpeedSpamWatcher("BTC", { dispatch: async (a: Alert) => void sent.push(a) } as never, null, DEFAULT_SPAM_PARAMS, recent, async () => {}, async () => null, undefined, async () => []) };
     };
     const now = T0 + 22 * MIN;
     const a = make(live("LLWLL"));
@@ -70,7 +70,52 @@ describe("live tracker", () => {
     await old.w.scan(now + 60 * MIN);
     expect(old.sent).toEqual([]);
   });
+  it("does not alert twice when a late on-chain result shifts the event", async () => {
+    let bets = live("LLWLL");
+    const sent: Alert[] = [];
+    const recent = async (): Promise<SpeedCache> => ({ address: "", toBlock: 1, bets });
+    const w = new SpeedSpamWatcher("BTC", { dispatch: async (a: Alert) => void sent.push(a) } as never, null, DEFAULT_SPAM_PARAMS, recent, async () => {}, async () => null, undefined, async () => []);
+    await w.scan(T0 + 22 * MIN);
+    // The contract says the third bet lost after all; the sixth bet wins, so the state starts later.
+    bets = live("LLLLLW");
+    await w.scan(T0 + 27 * MIN);
+    expect(sent).toHaveLength(1);
+  });
   it("formats without a direction call", () => {
-    expect(formatSpamEvent("BTC", { time: 0, side: "DOWN", wins: 1, bets: 5, wallet: 3 })).toContain("tracking only");
+    expect(formatSpamEvent("BTC", { time: 0, side: "DOWN", wins: 1, bets: 5, since: 0, wallet: 3 })).toContain("tracking only");
+  });
+});
+
+describe("after the alert", () => {
+  const m = (closes: number[]): Candle[] => closes.map((p, i) => ({ openTime: T0 + i * MIN, open: i === 0 ? p : closes[i - 1]!, high: Math.max(p, i === 0 ? p : closes[i - 1]!), low: Math.min(p, i === 0 ? p : closes[i - 1]!), close: p, volume: 1, closeTime: 0 }));
+  const e = { time: T0 + 3 * MIN, since: T0, side: "DOWN" as const };
+  const P = { periodMs: 8 * MIN, fadeShare: 1 / 3, minRun: 0.001 };
+  const stages = (closes: number[], side: "UP" | "DOWN" = "DOWN") => followSteps({ ...e, side }, m(closes), P).map((x) => x.stage);
+  it("calls the fade, a failed fade, and the return", () => {
+    expect(stages([1000, 1010, 1020, 1030, 1028])).toEqual([]);
+    expect(stages([1000, 1010, 1020, 1030, 1020])).toEqual(["fading"]);
+    expect(stages([1000, 1010, 1020, 1030, 1020, 1035])).toEqual(["fading", "resumed"]);
+    expect(stages([1000, 1010, 1020, 1030, 1020, 1035, 1000, 1050])).toEqual(["fading", "resumed", "returned"]);
+    expect(stages([1000, 990, 980, 970, 980], "UP")).toEqual(["fading"]);
+  });
+  it("ends when the period is over, and follows nothing without a run or once already back", () => {
+    expect(stages([1000, 1010, 1020, 1030, 1031, 1032, 1033, 1034, 1035, 1036, 1037, 1038])).toEqual(["ended"]);
+    expect(stages([1000, 1000, 1000, 1000, 1000])).toEqual([]);
+    expect(stages([1000, 1010, 1000, 999, 998, 997])).toEqual([]);
+  });
+  it("measures the further move against the trader after the alert", () => {
+    const s = followStats([{ ...e, wins: 1, bets: 5, wallet: 1 }], m([1000, 1010, 1020, 1030, 1050, 1020, 990, 990, 990, 990, 990, 990]), T0, T0 + 86_400_000, P, [1]);
+    expect([s.followed, s.faded, s.returned]).toEqual([1, 1, 1]);
+    expect(s.adverse[0]).toBeCloseTo(1050 / 1020 - 1);
+  });
+  it("sends the steps live, once each, then stops", async () => {
+    const closes = [100, 101, 102, 101, 102, 103, 103, 103, 103, 103, 103, 103, 103, 103, 103, 103, 103, 103, 103, 103, 103, 103, 101, 101, 99.9, 99.9];
+    const bets: SpeedBet[] = run("LLWLL").map((b, i) => ({ market: `0xm${i}`, wallet: "0xsecret", asset: "BTC", createdAt: b.createdAt, strikeTime: b.strikeTime, strikePrice: 100, direction: b.direction, buyin: 5e6, block: i, collateral: USDC, onchainUserWon: !b.lost }));
+    const sent: Alert[] = [];
+    const bars = async (_: string, __: number, now: number) => m(closes).filter((x) => x.openTime + MIN <= now);
+    const w = new SpeedSpamWatcher("BTC", { dispatch: async (a: Alert) => void sent.push(a) } as never, null, DEFAULT_SPAM_PARAMS, async () => ({ address: "", toBlock: 1, bets }), async () => {}, async () => null, undefined, bars);
+    for (let k = 22; k <= 30; k++) await w.scan(T0 + k * MIN);
+    expect(sent.map((a) => [...a.reason][0])).toEqual(["👀", "🔄", "✅"]);
+    expect(sent.map((a) => a.reason).join()).not.toContain("0x");
   });
 });

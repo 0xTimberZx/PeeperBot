@@ -48,7 +48,7 @@ import { upDownTrades, upDownStats, formatUpDown, thirdsOf, DEFAULT_UPDOWN_PARAM
 import { vaTrades, formatVa, DEFAULT_VA_PARAMS } from "./analysis/vaBreakout.js";
 import { scoreBets, burstSignals, activeBursts, CONTROL_K, bars5, burstTrades, evaluateCell, formatBursts, isShort, HOLDS, type BurstBet, type BurstParams, type CellResult } from "./analysis/speedBursts.js";
 import { syncSpeedBets, countChained, fillCollateral, isStableBet, STABLES, ARBITRUM_RPC, SPEED_MARKETS_AMM, CHAINED_SPEED_MARKETS_AMM, DEFAULT_FROM_BLOCK, type SpeedCache } from "./feed/speedMarkets.js";
-import { spamEvents, scoreSpam, formatSpamRows, DEFAULT_SPAM_PARAMS, type SpamParams } from "./analysis/speedSpam.js";
+import { spamEvents, scoreSpam, formatSpamRows, followStats, formatFollowStats, DEFAULT_SPAM_PARAMS, type SpamParams } from "./analysis/speedSpam.js";
 import { SpeedSpamWatcher } from "./watch/speedSpamWatch.js";
 import { FadeReviewLog } from "./watch/fadeReview.js";
 import {
@@ -1445,6 +1445,7 @@ async function cmdSpeedBursts(flags: Map<string, string>): Promise<void> {
  * 1/5 to 1/3 of it. Read-only; never names a wallet.
  *   speedspam                    what is happening now (prints, sends nothing)
  *   speedspam --watch [--every 60] [--minutes N]   poll and alert (console, plus Telegram/Discord if set in .env)
+ *   speedspam --test             send one sample alert
  *   speedspam --history          how BTC moved after past events (needs the speedbursts cache)
  * Options: [--asset BTC] [--window 120] [--min-bets 5]
  */
@@ -1468,6 +1469,7 @@ async function cmdSpeedSpam(flags: Map<string, string>): Promise<void> {
     const start = Math.floor(bets[0]!.createdAt / 86_400_000) * 86_400_000;
     const end = Math.max(...bets.map((b) => b.createdAt)) + 3_600_000;
     const c5 = await fetchSpan(`${asset}USDT`, "5m", start, Math.min(Date.now(), end + 3 * 3_600_000), `data/candles-${asset}USDT-5m.json`);
+    const c1 = await fetchSpan(`${asset}USDT`, "1m", start, Math.min(Date.now(), end + 3 * 3_600_000), `data/candles-${asset}USDT-1m.json`);
     const be = 1 / cfg.payout;
     const day = (t: number): string => new Date(t).toISOString().slice(0, 10);
     console.log(`═══════ One wallet spamming a side, winning 1/5–1/3 · ${asset} · Speed Markets, Arbitrum ═══════`);
@@ -1479,9 +1481,18 @@ async function cmdSpeedSpam(flags: Map<string, string>): Promise<void> {
         for (const [band, lo, hi] of [["won 1/5–1/3", 1 / 5, 1 / 3], ["won under 1/5 (for comparison)", 0, 1 / 5 - 1e-6]] as const) {
           const ev = spamEvents(bets, { ...p, windowMs: w * 60_000, minBets: n, minWinRate: lo, maxWinRate: hi });
           console.log(formatSpamRows(`${band} · ≥${n} bets in ${w}m`, ev, scoreSpam(ev, c5, start, end), be) + "\n");
+          if (lo > 0) console.log(formatFollowStats(`${band} · ≥${n} bets in ${w}m · 2h`, followStats(ev, c1, start, end)) + "\n");
         }
       }
     }
+    return;
+  }
+  if (flags.get("test") === "true") {
+    await buildDispatcher(cfg).dispatch({
+      symbol: `${asset}USDT`, timeframeMin: 0, direction: "NONE", confidence: 0, entryPrice: 0,
+      reason: `✅ TEST: the Speed Markets tracker is on. You'll get a message when one trader keeps betting one side of ${asset} and wins only 1/5 to 1/3 of the time. For 2 hours after that you'll also hear when the move fades and when it is fully back. Nothing is being called now.`,
+      strategy: "speed-spam", live: false, ts: Date.now(), kind: "info",
+    });
     return;
   }
   const watcher = new SpeedSpamWatcher(asset, buildDispatcher(cfg), "data/speedspam-state.json", p);
@@ -1503,11 +1514,17 @@ async function cmdSpeedSpam(flags: Map<string, string>): Promise<void> {
   const every = Math.max(20, Number(flags.get("every") ?? 60)) * 1000;
   const until = flags.get("minutes") !== undefined ? Date.now() + Number(flags.get("minutes")) * 60_000 : Infinity;
   console.log(`[speedspam] watching ${asset} every ${every / 1000}s`);
+  let lastOk = Date.now();
+  let polls = 0;
   while (Date.now() < until) {
     try {
-      await watcher.scan();
+      const sent = await watcher.scan();
+      lastOk = Date.now();
+      if (sent.length > 0 || polls++ % 30 === 0) console.log(`[speedspam] ${new Date().toISOString().slice(11, 16)} UTC ok · ${sent.length} alert(s)`);
     } catch (err) {
       console.error(`[speedspam] poll failed: ${(err as Error).message}`);
+      // Blind for 15 minutes: exit with an error so the outage shows, rather than sit silent.
+      if (Date.now() - lastOk > 15 * 60_000) throw new Error("no successful poll for 15 minutes");
     }
     await new Promise((r) => setTimeout(r, Math.min(every, Math.max(0, until - Date.now()))));
   }

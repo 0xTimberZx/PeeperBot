@@ -32,6 +32,8 @@ export interface SpamEvent {
   side: BetSide;
   wins: number;
   bets: number;
+  /** When the first of those bets was placed: the start of the spree (ms). */
+  since: number;
   /** Anonymous key: for matching only, never printed. */
   wallet: number;
 }
@@ -65,7 +67,7 @@ export function spamEvents(bets: readonly ScoredBet[], p: SpamParams = DEFAULT_S
         const rate = wins / mine.length;
         const met = mine.length >= p.minBets && mine.length / win.length >= p.minShare - EPS && rate >= p.minWinRate - EPS && rate <= p.maxWinRate + EPS;
         if (met && !on[side] && t - fired[side] >= p.windowMs) {
-          out.push({ time: t, side, wins, bets: mine.length, wallet });
+          out.push({ time: t, side, wins, bets: mine.length, since: Math.min(...mine.map((b) => b.createdAt)), wallet });
           fired[side] = t;
         }
         on[side] = met;
@@ -133,4 +135,169 @@ export function formatSpamEvent(asset: string, e: SpamEvent, p: SpamParams = DEF
     `One trader keeps betting ${e.side} and is mostly losing: ${e.wins} of ${e.bets} won in the last ${p.windowMs / (60 * MIN)}h.\n` +
     `For tracking only: in past data this was not a proven signal for where ${asset} goes next.`
   );
+}
+
+// ── After the alert: has the move against the trader run out? ────────────────
+//
+// Start price = BTC when the spree began. The "run" is how far price has gone
+// against the trader's side since then (DOWN bets → up). For `periodMs` after
+// the alert, on 1m closes:
+//   fading    price has given back ≥ `fadeShare` of the run from its furthest point
+//   resumed   after a fade, price goes past that furthest point again
+//   returned  price is back at the start price
+//   ended     the period is over without a return
+
+export interface FollowParams {
+  periodMs: number;
+  fadeShare: number;
+  /** Runs smaller than this (fraction of price) are noise: nothing to follow. */
+  minRun: number;
+}
+
+export const DEFAULT_FOLLOW_PARAMS: FollowParams = { periodMs: 120 * MIN, fadeShare: 1 / 3, minRun: 0.001 };
+
+export type FollowStage = "fading" | "resumed" | "returned" | "ended";
+
+export interface FollowStep {
+  stage: FollowStage;
+  time: number;
+  price: number;
+  start: number;
+  /** Furthest price against the trader up to this step. */
+  extreme: number;
+}
+
+/** Steps in order, from 1m bars covering the spree start to now. Each stage at most once; returned / ended is last. */
+export function followSteps(e: Pick<SpamEvent, "time" | "since" | "side">, bars1m: readonly Candle[], p: FollowParams = DEFAULT_FOLLOW_PARAMS): FollowStep[] {
+  const up = e.side === "DOWN"; // against a DOWN bettor = up
+  const from = Math.floor(e.since / MIN) * MIN;
+  const bars = bars1m.filter((c) => c.openTime >= from && c.openTime + MIN <= e.time + p.periodMs);
+  const start = bars[0]?.open;
+  if (start === undefined || bars[0]!.openTime !== from) return [];
+  const against = (px: number): number => (up ? px - start : start - px);
+  const out: FollowStep[] = [];
+  const has = (st: FollowStage): boolean => out.some((x) => x.stage === st);
+  let extreme = start;
+  let failedAt: number | null = null;
+  let followed = false;
+  for (const c of bars) {
+    const t = c.openTime + MIN;
+    const live = t > e.time;
+    // Already back at the start when the alert fires: nothing left to follow.
+    if (live && !followed && against(extreme) / start >= p.minRun && against(c.open) <= 0) return [];
+    const far = up ? c.high : c.low;
+    if (against(far) > against(extreme)) extreme = far;
+    if (!live) continue;
+    followed = true;
+    const run = against(extreme);
+    const step = (stage: FollowStage): void => void out.push({ stage, time: t, price: c.close, start, extreme });
+    if (run / start < p.minRun) continue;
+    if (against(c.close) <= 0) {
+      step("returned");
+      return out;
+    }
+    if (!has("fading") && run - against(c.close) >= run * p.fadeShare) {
+      step("fading");
+      failedAt = run;
+    } else if (failedAt !== null && !has("resumed") && run > failedAt) step("resumed");
+  }
+  const last = bars[bars.length - 1]!;
+  if (last.openTime + MIN >= Math.floor((e.time + p.periodMs) / MIN) * MIN && against(extreme) / start >= p.minRun) {
+    out.push({ stage: "ended", time: e.time + p.periodMs, price: last.close, start, extreme });
+  }
+  return out;
+}
+
+const usd = (x: number): string => x.toLocaleString("en-US", { maximumFractionDigits: 0 });
+
+export function formatFollow(asset: string, side: BetSide, s: FollowStep): string {
+  const run = Math.abs(s.extreme - s.start);
+  const back = run === 0 ? 0 : (Math.abs(s.extreme - s.price) / run) * 100;
+  const word = side === "DOWN" ? "high" : "low";
+  const levels = `Now ${usd(s.price)} · ${word} ${usd(s.extreme)} · started ${usd(s.start)}`;
+  const head: Record<FollowStage, string> = {
+    fading: `🔄 ${asset}: the move against the ${side} trader is fading. It has given back ${back.toFixed(0)}% of the run.`,
+    resumed: `⚠️ ${asset}: the fade failed. Price has made a new ${word}, so the move against ${side} is still running.`,
+    returned: `✅ ${asset}: fully back to where the ${side} trader started.`,
+    ended: `⏱️ ${asset}: watch over, no full return. It gave back ${back.toFixed(0)}% of the run.`,
+  };
+  return `${head[s.stage]}\n${levels}`;
+}
+
+export interface FollowStats {
+  followed: number;
+  faded: number;
+  resumedAfterFade: number;
+  returned: number;
+  returnedAfterFade: number;
+  /** Further move against the trader's side after the alert, until return or period end (fractions, ascending). */
+  adverse: number[];
+  /** Same, measured from the fade message on. */
+  adverseAfterFade: number[];
+  /** Bet the trader's side at the fade message, by hold. */
+  atFade: { hold: number; b: Bucket; halves: Bucket[] }[];
+}
+
+/** What happened after past events: how often it faded and returned, and how far it ran first. */
+export function followStats(events: readonly SpamEvent[], candles1m: readonly Candle[], start: number, end: number, p: FollowParams = DEFAULT_FOLLOW_PARAMS, holds = [30, 60, 120]): FollowStats {
+  const idx = new Map(candles1m.map((c, i) => [c.openTime, i]));
+  const closeAt = (t: number): number | undefined => candles1m[idx.get(t - MIN) ?? -1]?.close;
+  const st: FollowStats = { followed: 0, faded: 0, resumedAfterFade: 0, returned: 0, returnedAfterFade: 0, adverse: [], adverseAfterFade: [], atFade: [] };
+  const fades: { entry: number; side: BetSide }[] = [];
+  for (const e of events) {
+    const i0 = idx.get(Math.floor(e.since / MIN) * MIN);
+    if (i0 === undefined) continue;
+    const bars = candles1m.slice(i0, i0 + Math.ceil((e.time + p.periodMs - e.since) / MIN) + 2);
+    const steps = followSteps(e, bars, p);
+    if (steps.length === 0) continue;
+    st.followed++;
+    const fade = steps.find((x) => x.stage === "fading");
+    const ret = steps.find((x) => x.stage === "returned");
+    if (ret) st.returned++;
+    if (fade) {
+      st.faded++;
+      if (ret) st.returnedAfterFade++;
+      if (steps.some((x) => x.stage === "resumed")) st.resumedAfterFade++;
+      fades.push({ entry: fade.time, side: e.side });
+    }
+    const stop = ret?.time ?? e.time + p.periodMs;
+    const worst = (from: number): number => {
+      const px = closeAt(Math.floor(from / MIN) * MIN);
+      if (px === undefined) return 0;
+      const w = bars.filter((c) => c.openTime >= Math.floor(from / MIN) * MIN && c.openTime < stop).map((c) => (e.side === "DOWN" ? c.high / px - 1 : 1 - c.low / px));
+      return Math.max(0, ...w);
+    };
+    st.adverse.push(worst(e.time));
+    if (fade) st.adverseAfterFade.push(worst(fade.time));
+  }
+  st.adverse.sort((a, b) => a - b);
+  st.adverseAfterFade.sort((a, b) => a - b);
+  st.atFade = holds.map((hold) => {
+    const f = (x: typeof fades): Bucket =>
+      bucket(
+        x.map((t) => {
+          const [a, z] = [closeAt(t.entry), closeAt(t.entry + hold * MIN)];
+          return a === undefined || z === undefined ? null : t.side === "UP" ? z > a : z < a;
+        })
+      );
+    return { hold, b: f(fades), halves: slices(fades, start, end, 2).map(f) };
+  });
+  return st;
+}
+
+export function formatFollowStats(label: string, s: FollowStats): string {
+  const q = (xs: number[], f: number): string => (xs.length === 0 ? "—" : `${(xs[Math.floor((xs.length - 1) * f)]! * 100).toFixed(2)}%`);
+  const of = (a: number, n: number): string => `${a} of ${n}${n > 0 ? ` (${pct(a / n)})` : ""}`;
+  const risk = (xs: number[]): string => `median ${q(xs, 0.5)} · 1 in 4 ≥ ${q(xs, 0.75)} · 1 in 10 ≥ ${q(xs, 0.9)} · worst ${q(xs, 1)}`;
+  return [
+    `── after the alert · ${label} ──`,
+    `  followed ${s.followed} (BTC had run ≥ 0.1% against the trader)`,
+    `  faded (gave back 1/3 of the run)     ${of(s.faded, s.followed)}`,
+    `  returned to the start price          ${of(s.returned, s.followed)}`,
+    `  returned, once a fade was called     ${of(s.returnedAfterFade, s.faded)}`,
+    `  new extreme after the fade call      ${of(s.resumedAfterFade, s.faded)}`,
+    `  further move against you, entering at the alert: ${risk(s.adverse)}`,
+    `  further move against you, entering at the fade:  ${risk(s.adverseAfterFade)}`,
+    ...s.atFade.map((x) => `  bet the trader's side at the fade, H=${String(x.hold).padStart(3)}m  ${cell(x.b)}  halves ${x.halves.map(cell).join(" | ")}`),
+  ].join("\n");
 }
