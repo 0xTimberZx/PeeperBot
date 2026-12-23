@@ -48,6 +48,7 @@ const TITLE: Record<string, string> = {
   "regime-monitor": "Market mood",
   "aave-health": "Aave loan health",
   "entry-autopsy": "Trade check",
+  "deribit-note": "Options positioning",
   "speed-spam": "Speed Markets flow",
 };
 

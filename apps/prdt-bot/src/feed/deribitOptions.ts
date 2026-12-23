@@ -6,7 +6,7 @@
 // Logging only: nothing here alerts, trades or changes a call. One line per
 // snapshot in data/deribit-oi.jsonl (kept by the fade watch's cache/artifact).
 
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 const API = "https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option";
@@ -119,6 +119,8 @@ export async function fetchSnapshot(now: number, fetchImpl: typeof fetch = fetch
 /** Takes a snapshot about once an hour; never throws. */
 export class DeribitOiLogger {
   private next = 0;
+  /** The most recent snapshot taken by this process. */
+  latest: OiSnapshot | null = null;
   constructor(
     private readonly path: string,
     private readonly everyMs = 3_600_000,
@@ -132,6 +134,7 @@ export class DeribitOiLogger {
       const snap = await fetchSnapshot(now, this.fetchImpl);
       mkdirSync(dirname(this.path), { recursive: true });
       appendFileSync(this.path, JSON.stringify(snap) + "\n");
+      this.latest = snap;
       const e = snap.expiries[0];
       console.log(
         `[deribit] snapshot · ${e === undefined ? "no expiries" : `${e.label}: ${e.strikes.length} strikes, max pain ${e.maxPain}, top ${e.topStrikes.join("/")}`}` +
@@ -166,4 +169,61 @@ export function snapshotSummary(path: string): { n: number; first: number | null
     })
     .filter((t) => Number.isFinite(t));
   return { n: ts.length, first: ts.length ? Math.min(...ts) : null, last: ts.length ? Math.max(...ts) : null };
+}
+
+const usd = (x: number): string => x.toLocaleString("en-US", { maximumFractionDigits: 0 });
+
+/** The daily note: today's expiry positioning, plainly labelled as untested. */
+export function formatDailyNote(snap: OiSnapshot): string | null {
+  const e = snap.expiries[0];
+  if (e === undefined || snap.underlying === null) return null;
+  const px = snap.underlying;
+  const vs = (k: number): string => {
+    const d = (k / px - 1) * 100;
+    return Math.abs(d) < 0.05 ? "at the price" : `${Math.abs(d).toFixed(1)}% ${d > 0 ? "above" : "below"}`;
+  };
+  const hoursLeft = Math.max(0, Math.round((e.expiry - snap.ts) / 3_600_000));
+  const pcr = e.totalCallOi > 0 ? e.totalPutOi / e.totalCallOi : null;
+  return [
+    `📊 Deribit options · ${e.label} 08:00 UTC expiry (in ~${hoursLeft}h) · info, not a signal`,
+    `BTC ${usd(px)}${e.maxPain === null ? "" : ` · max pain ${usd(e.maxPain)} (${vs(e.maxPain)})`}`,
+    `Biggest strikes: ${e.topStrikes.map((k) => `${usd(k)} (${vs(k)})`).join(" · ")}`,
+    `Open: ${usd(e.totalCallOi)} BTC calls · ${usd(e.totalPutOi)} BTC puts${pcr === null ? "" : ` (put/call ${pcr.toFixed(2)})`}`,
+    "Untested: whether BTC drifts toward these into expiry is what the pin test (from late Jan) will check.",
+  ].join("\n");
+}
+
+/** Sends the daily note once a day after `hourUtc`, from a fresh snapshot. Never throws. */
+export class DeribitDailyNote {
+  constructor(
+    private readonly statePath: string,
+    private readonly send: (text: string) => Promise<void>,
+    private readonly hourUtc = 6
+  ) {}
+
+  private sentDay(): string | null {
+    try {
+      return (JSON.parse(readFileSync(this.statePath, "utf8")) as { day?: string }).day ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async maybeSend(now: number, latest: OiSnapshot | null): Promise<boolean> {
+    const day = new Date(now).toISOString().slice(0, 10);
+    if (new Date(now).getUTCHours() < this.hourUtc || new Date(now).getUTCHours() >= 8) return false; // only before today's expiry
+    if (this.sentDay() === day) return false;
+    if (latest === null || now - latest.ts > 2 * 3_600_000) return false; // wait for a fresh snapshot
+    const text = formatDailyNote(latest);
+    if (text === null) return false;
+    try {
+      await this.send(text);
+      mkdirSync(dirname(this.statePath), { recursive: true });
+      writeFileSync(this.statePath, JSON.stringify({ day }));
+      return true;
+    } catch (err) {
+      console.error("[deribit] daily note failed:", (err as Error).message);
+      return false;
+    }
+  }
 }
