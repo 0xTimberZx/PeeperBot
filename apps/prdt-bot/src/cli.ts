@@ -48,6 +48,8 @@ import { upDownTrades, upDownStats, formatUpDown, thirdsOf, DEFAULT_UPDOWN_PARAM
 import { vaTrades, formatVa, DEFAULT_VA_PARAMS } from "./analysis/vaBreakout.js";
 import { scoreBets, burstSignals, activeBursts, CONTROL_K, bars5, burstTrades, evaluateCell, formatBursts, isShort, HOLDS, type BurstBet, type BurstParams, type CellResult } from "./analysis/speedBursts.js";
 import { syncSpeedBets, countChained, fillCollateral, isStableBet, STABLES, ARBITRUM_RPC, SPEED_MARKETS_AMM, CHAINED_SPEED_MARKETS_AMM, DEFAULT_FROM_BLOCK, type SpeedCache } from "./feed/speedMarkets.js";
+import { spamEvents, scoreSpam, formatSpamRows, DEFAULT_SPAM_PARAMS, type SpamParams } from "./analysis/speedSpam.js";
+import { SpeedSpamWatcher } from "./watch/speedSpamWatch.js";
 import { FadeReviewLog } from "./watch/fadeReview.js";
 import {
   readStage, SandwichLog, sandwichOutcome, stageLine, summarizeSandwiches,
@@ -1438,6 +1440,79 @@ async function cmdSpeedBursts(flags: Map<string, string>): Promise<void> {
   console.log(formatBursts(cells, { title: `Speed Markets losing bursts → bet the retrace · ${asset} · Arbitrum`, be: breakeven, lines }));
 }
 
+/**
+ * Track one wallet spamming a direction on Speed Markets while winning only
+ * 1/5 to 1/3 of it. Read-only; never names a wallet.
+ *   speedspam                    what is happening now (prints, sends nothing)
+ *   speedspam --watch [--every 60] [--minutes N]   poll and alert (console, plus Telegram/Discord if set in .env)
+ *   speedspam --history          how BTC moved after past events (needs the speedbursts cache)
+ * Options: [--asset BTC] [--window 120] [--min-bets 5]
+ */
+async function cmdSpeedSpam(flags: Map<string, string>): Promise<void> {
+  const cfg = loadConfig();
+  const asset = (flags.get("asset") ?? "BTC").toUpperCase();
+  const p: SpamParams = {
+    ...DEFAULT_SPAM_PARAMS,
+    windowMs: Number(flags.get("window") ?? DEFAULT_SPAM_PARAMS.windowMs / 60_000) * 60_000,
+    minBets: Number(flags.get("min-bets") ?? DEFAULT_SPAM_PARAMS.minBets),
+  };
+  if (flags.get("history") === "true") {
+    const cache = JSON.parse(readFileSync(flags.get("cache") ?? "data/speedmarkets-arbitrum.json", "utf8")) as SpeedCache;
+    const raw = cache.bets.filter((b) => b.asset === asset && isStableBet(b));
+    const keys = new Map<string, number>();
+    const bets = raw.map((b) => ({
+      createdAt: b.createdAt, strikeTime: b.strikeTime, strikePrice: b.strikePrice, direction: b.direction,
+      wallet: keys.get(b.wallet) ?? keys.set(b.wallet, keys.size).get(b.wallet)!,
+      lost: b.onchainUserWon === undefined ? null : !b.onchainUserWon,
+    }));
+    const start = Math.floor(bets[0]!.createdAt / 86_400_000) * 86_400_000;
+    const end = Math.max(...bets.map((b) => b.createdAt)) + 3_600_000;
+    const c5 = await fetchSpan(`${asset}USDT`, "5m", start, Math.min(Date.now(), end + 3 * 3_600_000), `data/candles-${asset}USDT-5m.json`);
+    const be = 1 / cfg.payout;
+    const day = (t: number): string => new Date(t).toISOString().slice(0, 10);
+    console.log(`═══════ One wallet spamming a side, winning 1/5–1/3 · ${asset} · Speed Markets, Arbitrum ═══════`);
+    console.log(`${bets.length} USDC/USDT bets · ${day(start)} → ${day(end)} · contract's own results · prices FEED_SOURCE=${process.env.FEED_SOURCE ?? "binance"}`);
+    console.log(`≥ 80% of the wallet's settled short bets (expiry ≤ 15m) on one side · entry = 5m close at/after the event · flat loses · breakeven ${(be * 100).toFixed(1)}%`);
+    console.log("win rate (Wilson 95% floor) n · halves and thirds are equal calendar slices, oldest first\n");
+    for (const w of [60, 120]) {
+      for (const n of [5, 10]) {
+        for (const [band, lo, hi] of [["won 1/5–1/3", 1 / 5, 1 / 3], ["won under 1/5 (for comparison)", 0, 1 / 5 - 1e-6]] as const) {
+          const ev = spamEvents(bets, { ...p, windowMs: w * 60_000, minBets: n, minWinRate: lo, maxWinRate: hi });
+          console.log(formatSpamRows(`${band} · ≥${n} bets in ${w}m`, ev, scoreSpam(ev, c5, start, end), be) + "\n");
+        }
+      }
+    }
+    return;
+  }
+  const watcher = new SpeedSpamWatcher(asset, buildDispatcher(cfg), "data/speedspam-state.json", p);
+  if (flags.get("watch") !== "true") {
+    const { bets, events } = await watcher.look();
+    const since = Date.now() - p.windowMs;
+    const recent = bets.filter((b) => b.strikeTime > since);
+    const settled = recent.filter((b) => b.lost !== null);
+    const side = (d: string): string => {
+      const x = settled.filter((b) => b.direction === d);
+      return `${d} ${x.length} settled, ${x.filter((b) => b.lost === false).length} won`;
+    };
+    console.log(`${asset} short bets, last ${p.windowMs / 60_000}m: ${recent.length} from ${new Set(recent.map((b) => b.wallet)).size} wallets · ${side("UP")} · ${side("DOWN")}`);
+    const now = events.filter((e) => e.time > since);
+    if (now.length === 0) console.log("nobody is spamming one side at a 1/5–1/3 win rate");
+    for (const e of now) console.log(`${new Date(e.time).toISOString().slice(11, 16)} UTC · one wallet betting ${e.side}: won ${e.wins} of ${e.bets}`);
+    return;
+  }
+  const every = Math.max(20, Number(flags.get("every") ?? 60)) * 1000;
+  const until = flags.get("minutes") !== undefined ? Date.now() + Number(flags.get("minutes")) * 60_000 : Infinity;
+  console.log(`[speedspam] watching ${asset} every ${every / 1000}s`);
+  while (Date.now() < until) {
+    try {
+      await watcher.scan();
+    } catch (err) {
+      console.error(`[speedspam] poll failed: ${(err as Error).message}`);
+    }
+    await new Promise((r) => setTimeout(r, Math.min(every, Math.max(0, until - Date.now()))));
+  }
+}
+
 async function cmdBand(flags: Map<string, string>): Promise<void> {
   const cfg = loadConfig();
   const lead = (flags.get("lead") ?? cfg.signalSymbol ?? "COREUSDT").toUpperCase();
@@ -1800,6 +1875,9 @@ async function main(): Promise<void> {
       break;
     case "vabreak":
       await cmdVaBreak(flags);
+      break;
+    case "speedspam":
+      await cmdSpeedSpam(flags);
       break;
     case "speedbursts":
       await cmdSpeedBursts(flags);

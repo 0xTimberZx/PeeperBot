@@ -288,3 +288,24 @@ export async function countChained(from: number, to: number, url = ARBITRUM_RPC)
   const logs = await fetchLogs(rpcs.call, CHAINED_SPEED_MARKETS_AMM, [TOPIC_CHAINED_CREATED], from, to);
   return logs.length;
 }
+
+/**
+ * Bets created since `since` (ms), for live use: extends `cache` if given, else
+ * scans back from the chain head. Older bets are dropped from the result.
+ */
+export async function fetchRecentBets(cache: SpeedCache | null, since: number, url = ARBITRUM_RPC): Promise<SpeedCache> {
+  let base = cache;
+  if (base === null) {
+    const rpcs = makeRpc(url);
+    const head = parseInt((await rpcs.call("eth_blockNumber", [])) as string, 16) - 20;
+    // Step back from the head until the block is older than `since`.
+    let back = 20_000;
+    for (; back < 5_000_000; back *= 2) {
+      const t = (await blockTimes(rpcs, [head - back])).get(head - back)!;
+      if (t <= since) break;
+    }
+    base = { address: SPEED_MARKETS_AMM, toBlock: head - back, bets: [] };
+  }
+  const c = await syncSpeedBets(base, undefined, undefined, url);
+  return { ...c, bets: c.bets.filter((b) => b.createdAt >= since) };
+}

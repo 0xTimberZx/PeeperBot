@@ -48,6 +48,7 @@ const TITLE: Record<string, string> = {
   "regime-monitor": "Market mood",
   "aave-health": "Aave loan health",
   "entry-autopsy": "Trade check",
+  "speed-spam": "Speed Markets flow",
 };
 
 /** BTCUSDT → BTC, "BTCUSDT/ETHUSDT" → "BTC/ETH". */

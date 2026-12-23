@@ -30,6 +30,7 @@
     "updown": "tsx src/cli.ts updown",
     "vabreak": "tsx src/cli.ts vabreak",
     "speedbursts": "tsx src/cli.ts speedbursts",
+    "speedspam": "tsx src/cli.ts speedspam",
     "log": "tsx src/cli.ts log",
     "autopsy": "tsx src/cli.ts autopsy",
     "follow": "tsx src/cli.ts follow",
