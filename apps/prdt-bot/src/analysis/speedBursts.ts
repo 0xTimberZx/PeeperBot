@@ -1,4 +1,10 @@
-// Losing bursts on Speed Markets → bet the retrace.
+// Losing bursts on a binary-options venue → bet the retrace.
+//
+// Venue-agnostic: the functions below take ScoredBet entries from any source.
+// Speed Markets (feed/speedMarkets.ts) gives one entry per wallet bet, scored by
+// scoreBets(); PancakeSwap Prediction (analysis/pancakeBursts.ts) gives one entry
+// per round pool side, scored from the contract's settled prices. The Speed
+// Markets wording below is the original study's.
 //
 // Idea under test: when short-expiry Speed Markets bets keep landing on one
 // side and keep losing (e.g. many DOWN bets while BTC squeezes up), the move
@@ -48,7 +54,7 @@ export interface BurstBet {
 }
 
 export interface ScoredBet extends BurstBet {
-  /** Lost per the exchange feed. null if the feed has no bar at expiry. */
+  /** Lost, per the exchange feed (scoreBets) or the venue's own settled result. null if unknown. */
   lost: boolean | null;
 }
 
@@ -313,6 +319,25 @@ export function evaluateCell(trades: readonly BurstTrade[], p: BurstParams, star
     }
   }
   return { mode: p.mode, windowMin: p.windowMs / MIN, minLosers: p.minLosers, signals: trades.length, bySide, rows };
+}
+
+/** The fixed grid: modes × W 60/120m × N 5/10/20, quiet 15m, holds 30/60/120m. */
+export const GRID_WINDOWS_MIN = [60, 120];
+export const GRID_MIN_LOSERS = [5, 10, 20];
+export const QUIET_MS = 15 * MIN;
+
+export function runBurstGrid(scored: readonly ScoredBet[], b5: Bars5, start: number, end: number, be: number, modes: readonly BurstMode[] = ["all", "wallet"]): CellResult[] {
+  const cells: CellResult[] = [];
+  for (const mode of modes) {
+    for (const w of GRID_WINDOWS_MIN) {
+      for (const n of GRID_MIN_LOSERS) {
+        const p: BurstParams = { mode, windowMs: w * MIN, minLosers: n, quietMs: QUIET_MS };
+        const trades = burstTrades(burstSignals(scored, p), b5, p.windowMs, HOLDS, CONTROL_K, activeBursts(scored, p));
+        cells.push(evaluateCell(trades, p, start, end, be));
+      }
+    }
+  }
+  return cells;
 }
 
 const pct = (x: number): string => `${(x * 100).toFixed(1)}%`;
