@@ -109,6 +109,9 @@ const gain = (p: Position, px: number): number => (p.side === "LONG" ? px / p.en
 /** At this leverage and above, warnings start at 20% of the way and can suggest a cover bet. */
 export const COVER_MIN_LEVERAGE = 80;
 
+/** A warning re-arms once price is this far (fraction of the way to liquidation) back below its level. */
+export const REARM_BACKOFF = 0.1;
+
 /**
  * The cover idea for a high-leverage position heading toward liquidation: a
  * longer timed bet the other way, which pays if the move keeps going. Plainly
@@ -142,6 +145,13 @@ export function checkPosition(
     if (used >= 1) {
       return { messages: [`🛑 ${describe(p)}: price traded through the rough liquidation level (${usd(liq)}). Check the position on your exchange. I've stopped following it.`], done: true, next };
     }
+    // Backed off a level by 10 points since the last check (e.g. closed under 40% after the 50%
+    // warning): that warning, and any above it, can fire again if price heads back toward liquidation.
+    // Checked before this pass's warning, so a wick and its own bar's close can't re-arm each other.
+    const usedNow = (last!.close - p.entry) / (liq - p.entry);
+    const level = { fifth: 0.2, half: 0.5, near: 0.8 } as const;
+    const kept = next.told.filter((t) => usedNow > level[t] - REARM_BACKOFF);
+    if (kept.length !== next.told.length) next.told = kept;
     const high = p.leverage !== null && p.leverage >= COVER_MIN_LEVERAGE;
     const stage = used >= 0.8 ? "near" : used >= 0.5 ? "half" : high && used >= 0.2 ? "fifth" : null;
     const rank = { fifth: 1, half: 2, near: 3 } as const;
