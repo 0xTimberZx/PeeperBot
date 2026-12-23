@@ -29,6 +29,7 @@
     "band": "tsx src/cli.ts band",
     "updown": "tsx src/cli.ts updown",
     "vabreak": "tsx src/cli.ts vabreak",
+    "speedbursts": "tsx src/cli.ts speedbursts",
     "log": "tsx src/cli.ts log",
     "autopsy": "tsx src/cli.ts autopsy",
     "follow": "tsx src/cli.ts follow",
