@@ -4,6 +4,13 @@
 //   "btc down 30m", "up 1h", "put 2h"    a timed (option / up-down) play
 //   "closed", "closed eth"               you're out
 //   "positions"                          what's open
+//   "gauge"                              how past survival gauges held up
+//
+// A leverage position at 25x+ also gets a survival gauge every 4 hours: the
+// rough chance its liquidation level isn't reached before the next major
+// session open + 1h. Each reading is logged privately (position-gauges.jsonl,
+// never uploaded) so the gauge's calibration can be checked before it is ever
+// used as a confidence filter.
 //
 // It only watches: it never places, changes or closes anything. A leverage
 // position gets one warning halfway to its rough liquidation level, one at
@@ -13,10 +20,11 @@
 // real one closer, so the messages say so. Nothing here is written to the
 // console: the job logs are public.
 
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, appendFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Candle } from "../feed/binance.js";
 import { classifyReply } from "./fadeReplies.js";
+import { SESSION_NAME, calibration, perMinuteVol, survivalGauge, touched, type GaugeRecord } from "../analysis/survival.js";
 
 const MIN = 60_000;
 /** A leverage position with no word from you for this long stops being watched. */
@@ -89,7 +97,16 @@ export interface Position {
   told: ("fifth" | "half" | "near")[];
   /** Your message, to answer under it. */
   messageId: number;
+  /** When the last survival gauge was sent (ms). */
+  lastGaugeAt?: number;
 }
+
+/** Leverage at or above this gets a survival gauge every GAUGE_EVERY_MS. */
+export const GAUGE_MIN_LEVERAGE = 25;
+export const GAUGE_EVERY_MS = 4 * 3_600_000;
+
+/** Older 5m bars ending at endTime, for checking how past gauges turned out. */
+export type HistFetch = (symbol: string, endTime: number, limit: number) => Promise<Candle[]>;
 
 const usd = (x: number): string => x.toLocaleString("en-US", { maximumFractionDigits: x >= 1000 ? 0 : 2 });
 const signed = (x: number, dp = 2): string => `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toFixed(dp)}%`;
@@ -193,7 +210,13 @@ export type BarFetch = (symbol: string, limit: number) => Promise<Candle[]>;
 export class PositionBook {
   private open: Position[] = [];
 
-  constructor(private readonly path: string | null, private readonly bars: BarFetch) {
+  constructor(
+    private readonly path: string | null,
+    private readonly bars: BarFetch,
+    /** Private log of survival gauges, for checking their calibration later. Null = not logged. */
+    private readonly gaugePath: string | null = null,
+    private readonly hist: HistFetch | null = null
+  ) {
     try {
       if (path !== null) this.open = JSON.parse(readFileSync(path, "utf8")) as Position[];
     } catch {
@@ -222,6 +245,7 @@ export class PositionBook {
 
   /** Handle one owner message. Returns the answer, or null when it isn't about a position. */
   async handle(text: string, messageId: number, sentAt: number): Promise<string | null> {
+    if (/^\/?(gauge|gauges|survival)\??$/i.test(text.trim())) return this.gaugeReport(sentAt);
     const m = parsePosition(text);
     if (m === null) return null;
     if (m.kind === "unclear") return m.ask;
@@ -280,6 +304,77 @@ export class PositionBook {
     return parts.join("\n");
   }
 
+  /** Every 4h for a position at 25x+: the chance it isn't liquidated by the next session open + 1h. */
+  private async maybeGauge(p: Position, now: number): Promise<string | null> {
+    if (p.leverage === null || p.leverage < GAUGE_MIN_LEVERAGE) return null;
+    if (now - (p.lastGaugeAt ?? p.openedAt) < GAUGE_EVERY_MS) return null;
+    const liq = roughLiq(p);
+    if (liq === null) return null;
+    let recent: Candle[];
+    try {
+      recent = await this.bars(`${p.asset}USDT`, 1000);
+    } catch {
+      return null;
+    }
+    const price = recent.sort((a, b) => a.openTime - b.openTime)[recent.length - 1]?.close;
+    const sigma = perMinuteVol(recent);
+    if (price === undefined || sigma === null) return null;
+    const g = survivalGauge({ price, liq, sigmaPerMin: sigma, now });
+    if (g === null) return null;
+    if (this.gaugePath !== null) {
+      const rec: GaugeRecord = { ts: now, asset: p.asset, side: p.side, leverage: p.leverage, entry: p.entry, liq, price, survival: g.survival, session: g.session, until: g.until };
+      try {
+        mkdirSync(dirname(this.gaugePath), { recursive: true });
+        appendFileSync(this.gaugePath, JSON.stringify(rec) + "\n");
+      } catch {
+        // the gauge still goes out; calibration just misses this one
+      }
+    }
+    const pct = Math.round(g.survival * 100);
+    const meter = "█".repeat(Math.round(pct / 10)) + "░".repeat(10 - Math.round(pct / 10));
+    return (
+      `🧭 Survival gauge · ${describe(p)} · ${p.asset} ${usd(price)}, rough liquidation ${usd(liq)} (${(g.distance * 100).toFixed(2)}% away)\n` +
+      `${meter} ~${pct}% chance it isn't reached before ${hhmm(g.until)} UTC (${SESSION_NAME[g.session]} at ${hhmm(g.sessionAt)} UTC, plus its first hour).\n` +
+      `Rough: recent volatility, ×1.4 for the open's first hour, no fees or funding. It tends to be optimistic in fast markets. Send "gauge" to see how past readings held up.`
+    );
+  }
+
+  /** "gauge": how past survival readings turned out (private; only the owner can ask). */
+  private async gaugeReport(now: number): Promise<string> {
+    if (this.gaugePath === null || this.hist === null) return "Survival gauges aren't being logged here.";
+    let lines: GaugeRecord[] = [];
+    try {
+      lines = readFileSync(this.gaugePath, "utf8").split("\n").filter((l) => l.trim() !== "").map((l) => JSON.parse(l) as GaugeRecord);
+    } catch {
+      return "No survival gauges logged yet.";
+    }
+    const due = lines.filter((g) => g.until <= now);
+    const rows: { survival: number; survived: boolean }[] = [];
+    for (const g of due.slice(-200)) {
+      try {
+        const limit = Math.min(1000, Math.ceil((g.until - g.ts) / (5 * MIN)) + 2);
+        const bars = await this.hist(`${g.asset}USDT`, g.until, limit);
+        const t = touched(g.side, g.liq, bars, g.ts, g.until);
+        if (t !== null) rows.push({ survival: g.survival, survived: !t });
+      } catch {
+        // skip one we can't price
+      }
+    }
+    if (rows.length === 0) return `${lines.length} survival gauge(s) logged; none has reached its end time yet.`;
+    const c = calibration(rows);
+    const out = [`🧭 Survival gauge check · ${c.n} reading(s) resolved (${lines.length - due.length} still open)`];
+    for (const b of c.buckets) if (b.n > 0) out.push(`  said ${b.label}: n=${b.n}, average said ${Math.round(b.predicted * 100)}%, actually survived ${Math.round(b.actual * 100)}%`);
+    if (c.brier !== null) out.push(`Brier score ${c.brier.toFixed(3)} (0 is perfect; always saying 50% scores 0.25).`);
+    out.push(
+      c.n < 30
+        ? "Too few to judge yet: about 30 resolved readings are needed before trusting it as a confidence filter."
+        : c.buckets.every((b) => b.n < 5 || Math.abs(b.predicted - b.actual) <= 0.1)
+          ? "Readings match what happened within 10 points: a candidate to use as a confidence filter for a trade idea."
+          : "Readings are off by more than 10 points in at least one band: not reliable yet."
+    );
+    return out.join("\n");
+  }
+
   /** Check every open position. Returns what to say, with the message to answer under. */
   async check(now: number): Promise<{ replyTo: number; text: string }[]> {
     const out: { replyTo: number; text: string }[] = [];
@@ -300,6 +395,13 @@ export class PositionBook {
       const r = checkPosition(p, bars, now, { suggestCover: !this.open.some((x) => x.endsAt !== null) });
       this.open = r.done ? this.open.filter((x) => x !== p) : this.open.map((x) => (x === p ? r.next : x));
       for (const text of r.messages) out.push({ replyTo: p.messageId, text });
+      if (!r.done) {
+        const g = await this.maybeGauge(r.next, now);
+        if (g !== null) {
+          this.open = this.open.map((x) => (x === r.next ? { ...x, lastGaugeAt: now } : x));
+          out.push({ replyTo: p.messageId, text: g });
+        }
+      }
     }
     this.save();
     return out;

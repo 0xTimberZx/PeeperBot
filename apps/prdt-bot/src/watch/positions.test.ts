@@ -191,3 +191,37 @@ describe("re-arming the 20/50/80% warnings", () => {
     expect((await book.check(T0 + 4 * MIN)).map((m) => m.text).join()).toContain("24% of the way");
   });
 });
+
+describe("survival gauge every 4 hours", () => {
+  it("sends a gauge for 25x+ every 4h, logs it privately, and reports how past ones held up", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "posgauge-"));
+    const path = join(dir, "positions.json");
+    const gauges = join(dir, "position-gauges.jsonl");
+    const start = Date.parse("2026-12-23T00:30:00Z");
+    // Gentle 0.02% wiggles around 100,000.
+    const wiggle = (t0: number, n: number) => Array.from({ length: n }, (_, i) => ({ openTime: t0 + i * MIN, open: 100_000, high: 100_000, low: 100_000, close: 100_000 * (1 + (i % 2 ? 0.0002 : -0.0002)), volume: 1, closeTime: t0 + (i + 1) * MIN - 1 }));
+    let now = start;
+    const book = new PositionBook(path, async (_s, limit) => wiggle(now - limit * MIN, limit), gauges, async (_s, end, limit) => wiggle(end - limit * 5 * MIN, limit));
+    await book.handle("btc 40x short @ 100000", 1, start);
+    now = start + 3 * 3_600_000;
+    expect((await book.check(now)).filter((m) => m.text.includes("Survival gauge"))).toEqual([]); // not 4h yet
+    now = start + 4 * 3_600_000 + MIN;
+    const g = (await book.check(now)).find((m) => m.text.includes("Survival gauge"))!;
+    expect(g.text).toMatch(/BTC SHORT 40x[\s\S]*% chance it isn't reached before 09:00 UTC \(London open at 08:00 UTC/);
+    expect(readFileSync(gauges, "utf8").trim().split("\n")).toHaveLength(1);
+    now += 30 * MIN;
+    expect((await book.check(now)).filter((m) => m.text.includes("Survival gauge"))).toEqual([]); // next one in 4h
+    expect(await book.handle("gauge", 9, now)).toContain("none has reached its end time yet");
+    now = Date.parse("2026-12-23T10:00:00Z");
+    expect(await book.handle("gauge", 10, now)).toMatch(/1 reading\(s\) resolved[\s\S]*actually survived 100%[\s\S]*Too few to judge/);
+  });
+
+  it("stays quiet below 25x", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "posgauge2-"));
+    let bars: Candle[] = [bar(0, 100_000)];
+    const book = new PositionBook(join(dir, "positions.json"), async () => bars, join(dir, "g.jsonl"), async () => bars);
+    await book.handle("btc 10x long", 1, T0);
+    bars = [bar(300, 100_000)];
+    expect((await book.check(T0 + 5 * 3_600_000)).filter((m) => m.text.includes("Survival gauge"))).toEqual([]);
+  });
+});
