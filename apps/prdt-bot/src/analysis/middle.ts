@@ -247,23 +247,41 @@ export function rng(seed: number): () => number {
 export interface NoiseCell {
   /** Settle-price gap half-width, as a share of price. */
   d: number;
+  kind: "uniform" | "adverse";
   triggers: number;
   /** Share of triggered pairs where both win. */
   bothRate: number;
+  /** Of the pairs that are "both win" on one price, the share still both-win with the gap. */
+  retained: number;
   secondRate: number;
   /** Mean pair P&L over triggered calls. */
   trigPairMean: number;
 }
 
 /**
- * The two platforms settle on different prices. Model: the second leg settles
- * on settle × (1 + u), u uniform in [−d, d], independent per pair; `draws`
- * draws per triggered pair.
+ * The two platforms settle on different prices. A fixed offset between the
+ * feeds cancels (each leg's strike and settle come from the same feed), so what
+ * matters is how the gap MOVES between the second bet and expiry.
+ *   uniform  the second leg settles on settle × (1 + u), u uniform in [−d, d],
+ *            independent per pair (`draws` draws per triggered pair).
+ *   adverse  the second leg's settle is moved d AGAINST the second bet: the
+ *            "both win" band is d narrower on every pair.
  */
-export function noiseCell(pairs: readonly Pair[], k: number, g: number, pay: Payouts, d: number, draws = 200, seed = 1): NoiseCell {
+export function noiseCell(
+  pairs: readonly Pair[],
+  k: number,
+  g: number,
+  pay: Payouts,
+  d: number,
+  kind: "uniform" | "adverse" = "uniform",
+  draws = 200,
+  seed = 1
+): NoiseCell {
   const r = rng(seed);
   let n = 0;
   let both = 0;
+  let base = 0;
+  let kept = 0;
   let second = 0;
   let sum = 0;
   let triggers = 0;
@@ -271,17 +289,30 @@ export function noiseCell(pairs: readonly Pair[], k: number, g: number, pay: Pay
     const leg = secondLeg(p, k, g, "middle");
     if (leg === null) continue;
     triggers++;
-    for (let i = 0; i < draws; i++) {
-      const s2 = d === 0 ? p.settle : p.settle * (1 + (2 * r() - 1) * d);
-      const res = scorePair(p, leg, pay, s2);
+    const wasBoth = scorePair(p, leg, pay).outcome === "both";
+    const reps = d === 0 || kind === "adverse" ? 1 : draws;
+    for (let i = 0; i < reps; i++) {
+      const u = d === 0 ? 0 : kind === "adverse" ? (leg.bet === "UP" ? -d : d) : (2 * r() - 1) * d;
+      const res = scorePair(p, leg, pay, p.settle * (1 + u));
       n++;
       if (res.outcome === "both") both++;
+      if (wasBoth) {
+        base++;
+        if (res.outcome === "both") kept++;
+      }
       if (res.secondWon === true) second++;
       sum += res.total;
-      if (d === 0) break;
     }
   }
-  return { d, triggers, bothRate: n === 0 ? 0 : both / n, secondRate: n === 0 ? 0 : second / n, trigPairMean: n === 0 ? 0 : sum / n };
+  return {
+    d,
+    kind,
+    triggers,
+    bothRate: n === 0 ? 0 : both / n,
+    retained: base === 0 ? 0 : kept / base,
+    secondRate: n === 0 ? 0 : second / n,
+    trigPairMean: n === 0 ? 0 : sum / n,
+  };
 }
 
 /** Split chronologically into three equal time slices of [from, to]. */
@@ -356,7 +387,7 @@ export function formatMiddle(pairs: readonly Pair[], o: FormatOpts): string {
   L.push("  trig = calls where the second leg fired. split = both / only first / only second (/ neither) as share of triggered.");
   L.push("  Δ/call = pair minus first alone, averaged over ALL calls = the second leg's own P&L (0 when it did not fire).");
   L.push(
-    `  ${"k".padStart(3)} ${"g".padStart(6)}${"trig".padStart(7)}  ${"split both/1st/2nd".padEnd(22)}${"2nd wins [Wilson 95%]".padEnd(26)}` +
+    `  ${"k".padStart(3)} ${"g".padStart(6)}${"trig".padStart(7)}  ${"split both/1st/2nd".padEnd(22)}${"2nd wins [Wilson 95%]".padEnd(29)}` +
       `${"first alone / call".padEnd(27)}${"pair / call".padEnd(27)}${"Δ / call".padEnd(27)}${"pair / triggered".padEnd(17)}verdict`
   );
   for (const k of ks) {
@@ -366,7 +397,7 @@ export function formatMiddle(pairs: readonly Pair[], o: FormatOpts): string {
       L.push(
         `  ${String(k).padStart(3)} ${pc(g, 2).padStart(6)}${pc(c.triggers / c.calls).padStart(7)}  ` +
           `${`${pc(c.both / t, 0)}/${pc(c.onlyFirst / t, 0)}/${pc(c.onlySecond / t, 0)}${c.neither > 0 ? `/${pc(c.neither / t, 0)}` : ""}`.padEnd(22)}` +
-          `${`${pc(c.secondRate)} [${pc(c.secondLo)},${pc(c.secondHi)}] n=${c.triggers}`.padEnd(26)}` +
+          `${`${pc(c.secondRate)} [${pc(c.secondLo)},${pc(c.secondHi)}] n=${c.triggers}`.padEnd(29)}` +
           `${ci(c.firstAlone).padEnd(27)}${ci(c.pair).padEnd(27)}${ci(c.delta).padEnd(27)}${f(c.trigPair.mean).padEnd(17)}${verdict(c, be2)}`
       );
     }
@@ -413,14 +444,24 @@ export function formatMiddle(pairs: readonly Pair[], o: FormatOpts): string {
   const refBtc = o.noiseRefBtc ?? 46_500;
   L.push("");
   L.push(
-    `Two platforms, two settle prices: second leg settles on settle × (1+u), u uniform ±d (d = $X at BTC ${refBtc.toLocaleString("en-US")} as a share of price).`
+    `Two platforms, two settle prices (d = $X at BTC ${refBtc.toLocaleString("en-US")}, as a share of price; 1.85/1.757 equal). A fixed offset between the feeds cancels;`
   );
+  L.push("  what counts is how the gap moves between the second bet and expiry. Cell: both-win share / share of one-feed 'both' pairs still both / 2nd win / pair P&L per triggered call.");
   L.push(`  median band (second strike − entry) at ref price ${o.refPrice.toFixed(2)}: ${gs.map((g) => `g ${pc(g, 2)} ≈ ${(o.refPrice * g).toFixed(o.refPrice > 1000 ? 0 : 2)}`).join(" · ")}`);
-  L.push(`  ${"k".padStart(3)} ${"g".padStart(6)}  ${[0, ...dollars].map((x) => `±$${x}: both / 2nd / pair·trig`.padEnd(34)).join("")}`);
+  const cols: { label: string; d: number; kind: "uniform" | "adverse" }[] = [
+    { label: "one feed", d: 0, kind: "uniform" },
+    ...dollars.map((x) => ({ label: `random ±$${x}`, d: x / refBtc, kind: "uniform" as const })),
+    ...dollars.map((x) => ({ label: `adverse $${x}`, d: x / refBtc, kind: "adverse" as const })),
+  ];
+  L.push(`  ${"k".padStart(3)} ${"g".padStart(6)}  ${cols.map((c) => c.label.padEnd(26)).join("")}`);
   for (const k of ks) {
     for (const g of gs) {
-      const cs = [0, ...dollars].map((x) => noiseCell(pairs, k, g, main, x / refBtc));
-      L.push(`  ${String(k).padStart(3)} ${pc(g, 2).padStart(6)}  ${cs.map((c) => `${pc(c.bothRate)} / ${pc(c.secondRate)} / ${f(c.trigPairMean)}`.padEnd(34)).join("")}`);
+      const cs = cols.map((c) => noiseCell(pairs, k, g, main, c.d, c.kind));
+      L.push(
+        `  ${String(k).padStart(3)} ${pc(g, 2).padStart(6)}  ${cs
+          .map((c) => `${pc(c.bothRate, 0)}/${pc(c.retained, 0)}/${pc(c.secondRate, 0)}/${f(c.trigPairMean, 2)}`.padEnd(26))
+          .join("")}`
+      );
     }
   }
   L.push("═══════════════════════════════════");

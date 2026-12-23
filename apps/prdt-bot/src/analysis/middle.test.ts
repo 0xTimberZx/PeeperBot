@@ -129,6 +129,13 @@ describe("helpers", () => {
     expect(noiseCell(ps, 5, 0.0015, USER_PAYOUTS, 0).bothRate).toBe(1);
     expect(noiseCell(ps, 5, 0.0015, USER_PAYOUTS, 0.01).bothRate).toBeLessThan(0.7);
   });
+  it("an adverse gap narrows the band: a settle just under the DOWN strike stops winning both", () => {
+    const ps = [withPath([100.2], { settle: 100.15 })];
+    const c = noiseCell(ps, 5, 0.0015, USER_PAYOUTS, 0.001, "adverse");
+    expect(c.bothRate).toBe(0);
+    expect(c.retained).toBe(0);
+    expect(noiseCell(ps, 5, 0.0015, USER_PAYOUTS, 0.0002, "adverse").retained).toBe(1);
+  });
   it("clock calls on :00 and :30", () => {
     const c = clockCalls(10 * MIN, 95 * MIN, "UP");
     expect(c.map((x) => x.time / MIN)).toEqual([30, 60, 90]);
