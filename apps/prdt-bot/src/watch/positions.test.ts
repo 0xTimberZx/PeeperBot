@@ -159,3 +159,35 @@ describe("cover idea for high-leverage positions", () => {
     expect(await book.check(T0 + 2 * MIN)).toEqual([]);
   });
 });
+
+describe("re-arming the 20/50/80% warnings", () => {
+  it("fires a warning again after price backs off 10 points below its level", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "posrearm-")), "positions.json");
+    let bars: Candle[] = [bar(0, 100_000)];
+    const book = new PositionBook(path, async () => bars);
+    await book.handle("btc 10x long", 1, T0); // liq 90,000; 50% = 95,000, 80% = 92,000
+    bars = [bar(1, 94_800, 94_800, 94_800)]; // 52%
+    expect((await book.check(T0 + 2 * MIN)).map((m) => m.text).join()).toContain("52% of the way");
+    bars = [bar(2, 95_500, 95_500, 95_500)]; // 45%: not 10 points back yet
+    expect(await book.check(T0 + 3 * MIN)).toEqual([]);
+    bars = [bar(3, 94_900, 94_900, 94_900)]; // 51% again: still armed off, no repeat
+    expect(await book.check(T0 + 4 * MIN)).toEqual([]);
+    bars = [bar(4, 96_100, 96_100, 96_100)]; // 39%: re-armed
+    expect(await book.check(T0 + 5 * MIN)).toEqual([]);
+    bars = [bar(5, 94_700, 94_700, 94_700)]; // 53%: warns again
+    expect((await book.check(T0 + 6 * MIN)).map((m) => m.text).join()).toContain("53% of the way");
+  });
+
+  it("re-arms the 20% warning at 80x+ too", async () => {
+    const path = join(mkdtempSync(join(tmpdir(), "posrearm2-")), "positions.json");
+    let bars: Candle[] = [bar(0, 100_000)];
+    const book = new PositionBook(path, async () => bars);
+    await book.handle("btc 100x long", 1, T0); // liq 99,000
+    bars = [bar(1, 99_750, 99_750, 99_750)]; // 25%
+    expect((await book.check(T0 + 2 * MIN))).toHaveLength(1);
+    bars = [bar(2, 99_920, 99_920, 99_920)]; // 8%: re-armed
+    expect(await book.check(T0 + 3 * MIN)).toEqual([]);
+    bars = [bar(3, 99_760, 99_760, 99_760)]; // 24%: warns again
+    expect((await book.check(T0 + 4 * MIN)).map((m) => m.text).join()).toContain("24% of the way");
+  });
+});
