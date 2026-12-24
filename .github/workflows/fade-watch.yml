@@ -160,6 +160,17 @@ jobs:
             echo "::warning::cache miss and no journal artifact found - starting a fresh history"
           fi
           rm -rf recovered
+      # One-off repair: add the alerts that the Nov 13/14/23 cache misses wiped
+      # back into the live journal, from reports/fade-journal-rebuilt.jsonl
+      # (rebuilt from the job logs with `fadejournal --logs`). Off unless the
+      # FADE_JOURNAL_MERGE variable is "on". Live rows are never changed, only
+      # missing calls (by symbol@barClose) are added, the old file is backed up
+      # in data/, and a second run adds nothing, so it is safe to leave on.
+      # Runs before "Review past calls" so the recovered calls get graded too.
+      - name: Merge recovered alerts into the journal
+        if: vars.FADE_JOURNAL_MERGE == 'on' && github.event.inputs.test != 'true'
+        continue-on-error: true
+        run: npm run fadejournal --workspace=apps/prdt-bot -- --merge reports/fade-journal-rebuilt.jsonl --into data/fade-journal.jsonl
       # Grade any settled call the last job didn't get to (no messages sent).
       - name: Review past calls
         if: github.event.inputs.test != 'true' && github.event.inputs.report != 'true'

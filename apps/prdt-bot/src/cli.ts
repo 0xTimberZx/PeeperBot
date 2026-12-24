@@ -50,7 +50,7 @@ import { vaTrades, formatVa, DEFAULT_VA_PARAMS } from "./analysis/vaBreakout.js"
 import { formatHedge, DEFAULT_HEDGE_PARAMS, HEDGE_SIZES, LEVERAGES, type HedgeTrade } from "./analysis/hedge.js";
 import { findFadeEvents } from "./analysis/fade.js";
 import { buildPairs, clockCalls, formatMiddle, type Call } from "./analysis/middle.js";
-import { parseLoggedAlerts, dedupeLogged, rebuildCalls, roundingMargin, toJsonl, type LoggedAlert } from "./analysis/journalRebuild.js";
+import { parseLoggedAlerts, dedupeLogged, mergeJournal, rebuildCalls, roundingMargin, toJsonl, type LoggedAlert } from "./analysis/journalRebuild.js";
 import { analyzePostExpiry, formatPostExpiry, parseAlertLog, dedupeAlerts, type LiveAlert } from "./analysis/postExpiry.js";
 import { alignSeries } from "./analysis/leadLag.js";
 import { scoreBets, CONTROL_K, bars5, formatBursts, isShort, HOLDS, runBurstGrid, GRID_WINDOWS_MIN, GRID_MIN_LOSERS, type BurstBet } from "./analysis/speedBursts.js";
@@ -1485,9 +1485,37 @@ async function cmdMiddle(flags: Map<string, string>): Promise<void> {
  * was wiped by cache misses). Writes JSONL in FadeJournal's format and scores it
  * the way `fadewatch --report` does. Writes a file only; sends nothing.
  *   fadejournal --logs DIR [--out reports/fade-journal-rebuilt.jsonl]
+ *   fadejournal --merge reports/fade-journal-rebuilt.jsonl [--into data/fade-journal.jsonl]
+ * --merge adds the rebuilt calls the live journal lacks (matched on symbol@barClose),
+ * keeps every live row untouched, backs the old file up first, and is idempotent.
  */
 async function cmdFadeJournal(flags: Map<string, string>): Promise<void> {
   const cfg = loadConfig();
+  const mergeFrom = flags.get("merge");
+  if (mergeFrom !== undefined) {
+    const into = flags.get("into") ?? "./data/fade-journal.jsonl";
+    const live = (() => {
+      try {
+        return readFileSync(into, "utf8");
+      } catch {
+        return "";
+      }
+    })();
+    const m = mergeJournal(live, readFileSync(mergeFrom, "utf8"));
+    if (m.added === 0) {
+      console.log(`[fadejournal] ${into}: nothing to add (${m.kept} rows; all ${m.alreadyThere} rebuilt calls already there)`);
+      return;
+    }
+    mkdirSync(dirname(into), { recursive: true });
+    if (live !== "") {
+      const backup = `${into}.bak-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+      writeFileSync(backup, live);
+      console.log(`[fadejournal] backed up the live journal to ${backup}`);
+    }
+    writeFileSync(into, m.text);
+    console.log(`[fadejournal] ${into}: kept ${m.kept} live rows untouched, added ${m.added} recovered calls (${m.alreadyThere} already there) → ${m.kept + m.added} rows`);
+    return;
+  }
   const logsDir = flags.get("logs");
   if (logsDir === undefined) throw new Error("--logs DIR is required (a folder of fade-watch job logs, *.txt)");
   const out = flags.get("out") ?? "reports/fade-journal-rebuilt.jsonl";
@@ -2333,6 +2361,7 @@ async function main(): Promise<void> {
           `                     # backtest: lead + major dumped together → bet the major bounces\n` +
           `  peeperbot middle    [--days 540] [--skip-days N] [--target BTCUSDT,ETHUSDT] [--entries fade,clock]\n` +
           `  peeperbot fadejournal --logs DIR [--out reports/fade-journal-rebuilt.jsonl]\n` +
+          `  peeperbot fadejournal --merge reports/fade-journal-rebuilt.jsonl [--into data/fade-journal.jsonl]\n` +
           `  peeperbot postexpiry [--days 540] [--skip-days N] [--target BTCUSDT,ETHUSDT] [--logs DIR]\n` +
           `  peeperbot hedge     [--days 540] [--skip-days N] [--target BTCUSDT,ETHUSDT] [--h 0,0.25,0.5,1,2,5] [--lev 5,10,25,50,100,400]\n` +
           `                     # research: a leveraged perp opposite each fade call, closed at expiry — does it help?\n` +

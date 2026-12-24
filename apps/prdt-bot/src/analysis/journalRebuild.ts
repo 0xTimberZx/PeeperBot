@@ -177,3 +177,59 @@ export function rebuildCalls(
 export function toJsonl(calls: readonly FadeCall[]): string {
   return calls.map((c) => JSON.stringify(c)).join("\n") + (calls.length > 0 ? "\n" : "");
 }
+
+export interface JournalMerge {
+  text: string;
+  kept: number;
+  added: number;
+  /** Rebuilt rows skipped because the live journal already has that call. */
+  alreadyThere: number;
+}
+
+const keyOf = (o: { symbol?: unknown; barClose?: unknown }): string | null =>
+  typeof o.symbol === "string" && typeof o.barClose === "number" ? `${o.symbol}@${o.barClose}` : null;
+
+/**
+ * Add rebuilt calls to the live journal without touching it: every live line is
+ * kept byte for byte (Telegram ids, exact prices). A rebuilt row is added only
+ * when no live row has its call key (symbol@barClose, the key replies and
+ * reviews use). The result is in time order. Idempotent: merging twice adds nothing.
+ */
+export function mergeJournal(liveText: string, rebuiltText: string): JournalMerge {
+  const rows: { line: string; t: number; i: number }[] = [];
+  const have = new Set<string>();
+  let i = 0;
+  for (const raw of liveText.split("\n")) {
+    const line = raw.trim();
+    if (line === "") continue;
+    let t = Number.POSITIVE_INFINITY;
+    try {
+      const o = JSON.parse(line) as { ts?: unknown; symbol?: unknown; barClose?: unknown };
+      const k = keyOf(o);
+      if (k !== null) have.add(k);
+      if (typeof o.ts === "number") t = o.ts;
+    } catch {
+      // A corrupt live line is kept as is (FadeJournal skips it on read).
+    }
+    rows.push({ line, t, i: i++ });
+  }
+  const kept = rows.length;
+  let added = 0;
+  let alreadyThere = 0;
+  for (const raw of rebuiltText.split("\n")) {
+    const line = raw.trim();
+    if (line === "") continue;
+    const o = JSON.parse(line) as { ts: number; symbol?: unknown; barClose?: unknown };
+    const k = keyOf(o);
+    if (k === null) throw new Error(`rebuilt row without symbol/barClose: ${line.slice(0, 80)}`);
+    if (have.has(k)) {
+      alreadyThere++;
+      continue;
+    }
+    have.add(k);
+    rows.push({ line, t: o.ts, i: i++ });
+    added++;
+  }
+  rows.sort((a, b) => a.t - b.t || a.i - b.i);
+  return { text: rows.length === 0 ? "" : rows.map((r) => r.line).join("\n") + "\n", kept, added, alreadyThere };
+}

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { dedupeLogged, parseLoggedAlerts, rebuildCalls, roundingMargin, toJsonl } from "./journalRebuild.js";
+import { dedupeLogged, mergeJournal, parseLoggedAlerts, rebuildCalls, roundingMargin, toJsonl } from "./journalRebuild.js";
 import { DEFAULT_FADE_PARAMS } from "./fade.js";
 import { NEAR_LOW_FILTER } from "../watch/fadeWatch.js";
 import type { Candle } from "../feed/binance.js";
@@ -60,5 +60,34 @@ describe("rebuildCalls", () => {
     expect(calls).toHaveLength(1);
     expect(issues).toHaveLength(1);
     expect(issues[0]!.issue).toMatch(/does not reproduce/);
+  });
+});
+
+describe("mergeJournal", () => {
+  const live =
+    JSON.stringify({ ts: 2000, symbol: "BTCUSDT", barClose: 1999, alertPrice: 100.37, telegramMessageId: 7 }) + "\n" +
+    JSON.stringify({ ts: 5000, symbol: "ETHUSDT", barClose: 4999, alertPrice: 10 }) + "\n";
+  const rebuilt =
+    JSON.stringify({ ts: 1000, symbol: "BTCUSDT", barClose: 999, alertPrice: 99 }) + "\n" +
+    JSON.stringify({ ts: 2001, symbol: "BTCUSDT", barClose: 1999, alertPrice: 100 }) + "\n" + // same call as live: skipped
+    JSON.stringify({ ts: 3000, symbol: "ETHUSDT", barClose: 2999, alertPrice: 11 }) + "\n";
+
+  it("keeps live rows byte for byte, adds only missing calls, in time order", () => {
+    const m = mergeJournal(live, rebuilt);
+    expect(m).toMatchObject({ kept: 2, added: 2, alreadyThere: 1 });
+    const lines = m.text.trim().split("\n");
+    expect(lines.map((l) => JSON.parse(l).ts)).toEqual([1000, 2000, 3000, 5000]);
+    expect(lines[1]).toBe(live.split("\n")[0]); // the live row, Telegram id and all
+  });
+
+  it("is idempotent", () => {
+    const once = mergeJournal(live, rebuilt).text;
+    const twice = mergeJournal(once, rebuilt);
+    expect(twice.added).toBe(0);
+    expect(twice.text).toBe(once);
+  });
+
+  it("works on an empty live journal", () => {
+    expect(mergeJournal("", rebuilt).added).toBe(3);
   });
 });
