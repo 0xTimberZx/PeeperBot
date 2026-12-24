@@ -252,6 +252,7 @@ jobs:
             !apps/prdt-bot/data/positions.json
             !apps/prdt-bot/data/position-gauges.jsonl
             !apps/prdt-bot/data/positions-mode.json
+            !apps/prdt-bot/data/position-results.jsonl
           if-no-files-found: ignore
           # A fresh copy every job: keep a few days, not the 90-day default
           # (private repos count artifacts against a 500 MB / 1 GB allowance).

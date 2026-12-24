@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parsePosition, checkPosition, roughLiq, PositionBook, type Position } from "./positions.js";
+import { parsePosition, checkPosition, roughLiq, PositionBook, pathGrade, type Position } from "./positions.js";
 import { FadeWatcher, fadeWatchConfigFromEnv } from "./fadeWatch.js";
 import { TelegramInbox } from "./fadeReplies.js";
 import { AlertDispatcher } from "../alerts.js";
@@ -254,5 +254,37 @@ describe("commands and silent mode", () => {
     expect(readFileSync(gauges, "utf8").trim().split("\n")).toHaveLength(1); // still logged privately
     expect(await book.handle("loud", 3, now)).toContain("🔔");
     expect(new PositionBook(path, fetch).isSilent).toBe(false);
+  });
+});
+
+describe("timed plays: leverage open or not, and how they won", () => {
+  it("grades the path", () => {
+    expect(pathGrade(true, 28, 30)).toBe("smooth win");
+    expect(pathGrade(true, 10, 30)).toBe("bumpy win");
+    expect(pathGrade(false, 20, 30)).toBe("gave it back");
+    expect(pathGrade(false, 5, 30)).toBe("loss");
+    expect(pathGrade(false, 0, 30)).toBe("never ahead");
+  });
+
+  it("flags leverage open, scores the path, logs privately, and splits the record (paper apart)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "posrec-"));
+    const path = join(dir, "positions.json");
+    let bars: Candle[] = [bar(0, 100_000)];
+    const book = new PositionBook(path, async () => bars);
+    await book.handle("btc 10x long @ 100000", 1, T0);
+    expect(await book.handle("btc up 5m", 2, T0)).toContain("Leverage open: yes");
+    expect(await book.handle("paper btc up 5m", 3, T0)).toContain("paper, not placed");
+    // Ahead every minute, ends up: a smooth win.
+    bars = [1, 2, 3, 4, 5, 6].map((i) => bar(i, 100_000 + i * 50));
+    const msgs = (await book.check(T0 + 7 * MIN)).map((m) => m.text);
+    expect(msgs.filter((t) => t.includes("Smooth win"))).toHaveLength(2);
+    expect(msgs.some((t) => t.startsWith("✅ Paper"))).toBe(true);
+    await book.handle("closed", 4, T0 + 8 * MIN);
+    expect(await book.handle("btc up 5m", 5, T0 + 8 * MIN)).toContain("Leverage open: no");
+    const rec = await book.handle("record", 6, T0 + 9 * MIN);
+    expect(rec).toMatch(/Leverage open\s*: 1 of 1 won/);
+    expect(rec).toMatch(/Paper \(not placed\): 1 of 1 won/);
+    expect(rec).toContain("Too few to compare");
+    expect(readFileSync(join(dir, "position-results.jsonl"), "utf8").trim().split("\n")).toHaveLength(2);
   });
 });
