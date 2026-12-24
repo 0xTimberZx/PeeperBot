@@ -32,6 +32,7 @@
     "hedge": "tsx src/cli.ts hedge",
     "middle": "tsx src/cli.ts middle",
     "postexpiry": "tsx src/cli.ts postexpiry",
+    "fadejournal": "tsx src/cli.ts fadejournal",
     "speedbursts": "tsx src/cli.ts speedbursts",
     "pancakebursts": "tsx src/cli.ts pancakebursts",
     "speedspam": "tsx src/cli.ts speedspam",
