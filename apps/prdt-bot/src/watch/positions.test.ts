@@ -225,3 +225,34 @@ describe("survival gauge every 4 hours", () => {
     expect((await book.check(T0 + 5 * 3_600_000)).filter((m) => m.text.includes("Survival gauge"))).toEqual([]);
   });
 });
+
+describe("commands and silent mode", () => {
+  it("lists the commands", async () => {
+    const book = new PositionBook(null, async () => [bar(0, 100_000)]);
+    for (const t of ["commands", "/help", "Help"]) expect(await book.handle(t, 1, T0)).toContain("📋 Commands");
+  });
+
+  it("silent mutes gauges and cover ideas but keeps warnings, and is remembered between jobs", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "possilent-"));
+    const path = join(dir, "positions.json");
+    const gauges = join(dir, "position-gauges.jsonl");
+    const start = Date.parse("2026-12-23T00:30:00Z");
+    let now = start;
+    let px = 100_000;
+    const wiggle = (t0: number, n: number) => Array.from({ length: n }, (_, i) => ({ openTime: t0 + i * MIN, open: px, high: px, low: px, close: px * (1 + (i % 2 ? 0.0002 : -0.0002)), volume: 1, closeTime: t0 + (i + 1) * MIN - 1 }));
+    const fetch = async (_s: string, limit: number) => wiggle(now - limit * MIN, limit);
+    const book = new PositionBook(path, fetch, gauges, async (_s, end, limit) => wiggle(end - limit * 5 * MIN, limit));
+    await book.handle("btc 100x short @ 100000", 1, start); // liq ~101,000
+    expect(await book.handle("silent", 2, start)).toContain("🔕");
+    expect(new PositionBook(path, fetch).isSilent).toBe(true);
+    now = start + 4 * 3_600_000 + MIN;
+    px = 100_300; // 30% of the way: the 20% warning still comes, without the cover idea
+    const msgs = (await book.check(now)).map((m) => m.text);
+    expect(msgs.some((t) => t.includes("of the way"))).toBe(true);
+    expect(msgs.join()).not.toContain("Survival gauge");
+    expect(msgs.join()).not.toContain("If you want cover");
+    expect(readFileSync(gauges, "utf8").trim().split("\n")).toHaveLength(1); // still logged privately
+    expect(await book.handle("loud", 3, now)).toContain("🔔");
+    expect(new PositionBook(path, fetch).isSilent).toBe(false);
+  });
+});
