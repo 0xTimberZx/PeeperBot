@@ -483,7 +483,12 @@ export class FadeWatcher {
     this.reviews = cfg.reviewsPath ? new FadeReviewLog(cfg.reviewsPath) : null;
     this.shadowJournal = cfg.shadowJournalPath ? new FadeJournal(cfg.shadowJournalPath) : null;
     this.sandwiches = cfg.sandwichesPath ? new SandwichLog(cfg.sandwichesPath) : null;
-    this.positions = cfg.positionsPath && inbox !== null ? new PositionBook(cfg.positionsPath, (symbol, limit) => this.fetch(symbol, "1m", limit)) : null;
+    this.positions = cfg.positionsPath && inbox !== null ? new PositionBook(
+            cfg.positionsPath,
+            (symbol, limit) => this.fetch(symbol, "1m", limit),
+            /positions\.json$/.test(cfg.positionsPath) ? cfg.positionsPath.replace(/positions\.json$/, "position-gauges.jsonl") : `${cfg.positionsPath}.gauges.jsonl`,
+            (symbol, endTime, limit) => this.fetch(symbol, "5m", limit, endTime)
+          ) : null;
   }
 
   /** A chat that can never be reached again: the person blocked the bot or deleted their account. */
