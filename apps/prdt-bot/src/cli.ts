@@ -1839,7 +1839,7 @@ async function cmdPancakeBursts(flags: Map<string, string>): Promise<void> {
  *   speedspam --watch [--every 60] [--minutes N]   poll and alert (console, plus Telegram/Discord if set in .env)
  *   speedspam --test             send one sample alert
  *   speedspam --history          how BTC moved after past events (needs the speedbursts cache)
- * Options: [--asset BTC] [--window 120] [--min-bets 5]
+ * Options: [--asset BTC] [--window 120] [--min-bets 3]
  * History only: [--bands "1/4-1/3,<1/4"] win-rate bands ("lo-hi" inclusive, "<hi" under) · [--control N] N random no-event times
  */
 async function cmdSpeedSpam(flags: Map<string, string>): Promise<void> {
@@ -1875,7 +1875,7 @@ async function cmdSpeedSpam(flags: Map<string, string>): Promise<void> {
       for (const n of [5, 10]) {
         const all: { time: number }[] = [];
         for (const { label: band, lo, hi } of bands) {
-          const ev = spamEvents(bets, { ...p, windowMs: w * 60_000, minBets: n, minWinRate: lo, maxWinRate: hi });
+          const ev = spamEvents(bets, { ...p, windowMs: w * 60_000, minBets: n, minWinRate: lo, maxWinRate: hi, noFloorUpTo: 0 });
           all.push(...ev);
           console.log(formatSpamRows(`${band} · ≥${n} bets in ${w}m`, ev, scoreSpam(ev, c5, start, end), be) + "\n");
           if (lo > 0) console.log(formatFollowStats(`${band} · ≥${n} bets in ${w}m · 2h`, followStats(ev, c1, start, end)) + "\n");
@@ -1891,7 +1891,7 @@ async function cmdSpeedSpam(flags: Map<string, string>): Promise<void> {
   if (flags.get("test") === "true") {
     await buildDispatcher(cfg).dispatch({
       symbol: `${asset}USDT`, timeframeMin: 0, direction: "NONE", confidence: 0, entryPrice: 0,
-      reason: `✅ TEST: the Speed Markets tracker is on. You'll get a message when one trader keeps betting one side of ${asset} and wins only 1/4 to 1/3 of the time. For 2 hours after that you'll also hear when the move fades and when it is fully back. Nothing is being called now.`,
+      reason: `✅ TEST: the Speed Markets tracker is on. You'll get a message when one trader keeps betting one side of ${asset} and is losing: 0 or 1 won of 3–4 bets, or 1/4 to 1/3 of 5 or more. For 2 hours after that you'll also hear when the move fades and when it is fully back. Nothing is being called now.`,
       strategy: "speed-spam", live: false, ts: Date.now(), kind: "info",
     });
     return;
@@ -1908,7 +1908,7 @@ async function cmdSpeedSpam(flags: Map<string, string>): Promise<void> {
     };
     console.log(`${asset} short bets, last ${p.windowMs / 60_000}m: ${recent.length} from ${new Set(recent.map((b) => b.wallet)).size} wallets · ${side("UP")} · ${side("DOWN")}`);
     const now = events.filter((e) => e.time > since);
-    if (now.length === 0) console.log("nobody is spamming one side at a 1/4–1/3 win rate");
+    if (now.length === 0) console.log("nobody is spamming one side (0–1 won of 3–4, or 1/4–1/3 of 5+)");
     for (const e of now) console.log(`${new Date(e.time).toISOString().slice(11, 16)} UTC · one wallet betting ${e.side}: won ${e.wins} of ${e.bets}`);
     return;
   }

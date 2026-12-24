@@ -6,35 +6,57 @@ import type { ScoredBet } from "./speedBursts.js";
 import type { Alert } from "../alerts.js";
 import type { Candle } from "../feed/binance.js";
 
+/** The 5+ bet band on its own (as before the 0/3–1/4 scoreboards were added). */
+const P5 = { ...DEFAULT_SPAM_PARAMS, minBets: 5, noFloorUpTo: 0 };
+
 const MIN = 60_000;
 const T0 = Date.parse("2026-01-14T00:00:00Z");
 /** One bet every 5 minutes settling 1 minute later; "W" won, "L" lost. */
 const run = (s: string, side: "UP" | "DOWN" = "DOWN", wallet = 1, from = T0): ScoredBet[] =>
   [...s].map((x, i) => ({ createdAt: from + i * 5 * MIN, strikeTime: from + (i * 5 + 1) * MIN, strikePrice: 100, direction: side, wallet, lost: x === "L" }));
 
+const spamEvents5 = (b: ScoredBet[], p = P5) => spamEvents(b, p);
+
+describe("short-run scoreboards (default): 0/3, 0/4, 1/3, 1/4", () => {
+  it("fires on 0 of 3, 1 of 3, 0 of 4 and 1 of 4, at the bet that makes it", () => {
+    expect(spamEvents(run("LLL"))).toMatchObject([{ wins: 0, bets: 3, time: T0 + 11 * MIN }]);
+    expect(spamEvents(run("LWL"))).toMatchObject([{ wins: 1, bets: 3 }]);
+    expect(spamEvents(run("WWLL"))).toEqual([]); // 2 of 4
+    expect(spamEvents(run("WLWLL"))).toEqual([]); // 1/3? no: 2 of 3, 2 of 4, 2 of 5
+    expect(spamEvents(run("WWLLLL"))).toMatchObject([{ wins: 2, bets: 6 }]); // the 5+ band still works
+  });
+  it("fires once per run, not again as it grows", () => {
+    expect(spamEvents(run("LLLLLLL"))).toHaveLength(1);
+  });
+  it("needs 3 bets on one side", () => {
+    expect(spamEvents(run("LL"))).toEqual([]);
+    expect(spamEvents([...run("LL"), ...run("L", "UP", 1, T0 + 12 * MIN)])).toEqual([]);
+  });
+});
+
 describe("spam events", () => {
   it("fires when a same-side run first settles at 1/4–1/3 won (2 of 7), once", () => {
-    expect(spamEvents(run("LLWLLLWL"))).toEqual([{ time: T0 + 31 * MIN, side: "DOWN", wins: 2, bets: 7, since: T0, wallet: 1 }]);
-    expect(spamEvents(run("LLWLLLL"))).toEqual([]); // 1 of 5 (20%) no longer counts
+    expect(spamEvents5(run("LLWLLLWL"))).toEqual([{ time: T0 + 31 * MIN, side: "DOWN", wins: 2, bets: 7, since: T0, wallet: 1 }]);
+    expect(spamEvents5(run("LLWLLLL"))).toEqual([]); // 1 of 5 (20%) no longer counts
   });
   it("includes 1/3 exactly and excludes above 1/3 and below 1/4", () => {
-    expect(spamEvents(run("WWLLLL"))).toMatchObject([{ wins: 2, bets: 6 }]);
-    expect(spamEvents(run("WWWLLL"))).toEqual([]);
-    expect(spamEvents(run("LLLLLL"))).toEqual([]);
+    expect(spamEvents5(run("WWLLLL"))).toMatchObject([{ wins: 2, bets: 6 }]);
+    expect(spamEvents5(run("WWWLLL"))).toEqual([]);
+    expect(spamEvents5(run("LLLLLL"))).toEqual([]);
   });
   it("needs one wallet and one side", () => {
-    expect(spamEvents(run("LLWLWL").map((b, i) => ({ ...b, wallet: i })))).toEqual([]);
-    expect(spamEvents([...run("LLWLWL"), ...run("LL", "UP")])).toEqual([]);
-    expect(spamEvents([...run("LLWLWL"), ...run("LL", "UP", 2)])).toHaveLength(1);
+    expect(spamEvents5(run("LLWLWL").map((b, i) => ({ ...b, wallet: i })))).toEqual([]);
+    expect(spamEvents5([...run("LLWLWL"), ...run("LL", "UP")])).toEqual([]);
+    expect(spamEvents5([...run("LLWLWL"), ...run("LL", "UP", 2)])).toHaveLength(1);
   });
   it("ignores bets older than the window, long expiries and unknown results", () => {
-    expect(spamEvents(run("LLWLWL"), { ...DEFAULT_SPAM_PARAMS, windowMs: 20 * MIN })).toEqual([]);
-    expect(spamEvents(run("LLWLWL").map((b) => ({ ...b, createdAt: b.strikeTime - 16 * MIN })))).toEqual([]);
-    expect(spamEvents(run("LLWLWL").map((b, i) => (i === 0 ? { ...b, lost: null } : b)))).toEqual([]);
+    expect(spamEvents5(run("LLWLWL"), { ...P5, windowMs: 20 * MIN })).toEqual([]);
+    expect(spamEvents5(run("LLWLWL").map((b) => ({ ...b, createdAt: b.strikeTime - 16 * MIN })))).toEqual([]);
+    expect(spamEvents5(run("LLWLWL").map((b, i) => (i === 0 ? { ...b, lost: null } : b)))).toEqual([]);
   });
   it("scores both sides from the 5m close at or after the event", () => {
     const bars: Candle[] = Array.from({ length: 40 }, (_, i) => ({ openTime: T0 + i * 5 * MIN, open: 0, high: 0, low: 0, close: 100 - i, volume: 1, closeTime: 0 }));
-    const [r] = scoreSpam(spamEvents(run("LLWLWL")), bars, T0, T0 + 86_400_000, [30]);
+    const [r] = scoreSpam(spamEvents5(run("LLWLWL")), bars, T0, T0 + 86_400_000, [30]);
     expect([r!.withSide.wins, r!.against.wins, r!.withSide.n]).toEqual([1, 0, 1]);
   });
 });
@@ -54,7 +76,7 @@ describe("live tracker", () => {
     const make = (bets: SpeedBet[]) => {
       const sent: Alert[] = [];
       const recent = async (): Promise<SpeedCache> => ({ address: "", toBlock: 1, bets });
-      return { sent, w: new SpeedSpamWatcher("BTC", { dispatch: async (a: Alert) => void sent.push(a) } as never, null, DEFAULT_SPAM_PARAMS, recent, async () => {}, async () => null, undefined, async () => []) };
+      return { sent, w: new SpeedSpamWatcher("BTC", { dispatch: async (a: Alert) => void sent.push(a) } as never, null, P5, recent, async () => {}, async () => null, undefined, async () => []) };
     };
     const now = T0 + 27 * MIN; // the 6th bet settles at 26 min: 2 of 6 won
     const a = make(live("LLWLWL"));
@@ -75,7 +97,7 @@ describe("live tracker", () => {
     let bets = live("LLWLWL");
     const sent: Alert[] = [];
     const recent = async (): Promise<SpeedCache> => ({ address: "", toBlock: 1, bets });
-    const w = new SpeedSpamWatcher("BTC", { dispatch: async (a: Alert) => void sent.push(a) } as never, null, DEFAULT_SPAM_PARAMS, recent, async () => {}, async () => null, undefined, async () => []);
+    const w = new SpeedSpamWatcher("BTC", { dispatch: async (a: Alert) => void sent.push(a) } as never, null, P5, recent, async () => {}, async () => null, undefined, async () => []);
     await w.scan(T0 + 27 * MIN);
     // The contract says the third bet lost after all; the 5th and 7th win, so the event moves to the 7th bet.
     bets = live("LLLLWLW");
@@ -114,7 +136,7 @@ describe("after the alert", () => {
     const bets: SpeedBet[] = run("LLWLWL").map((b, i) => ({ market: `0xm${i}`, wallet: "0xsecret", asset: "BTC", createdAt: b.createdAt, strikeTime: b.strikeTime, strikePrice: 100, direction: b.direction, buyin: 5e6, block: i, collateral: USDC, onchainUserWon: !b.lost }));
     const sent: Alert[] = [];
     const bars = async (_: string, __: number, now: number) => m(closes).filter((x) => x.openTime + MIN <= now);
-    const w = new SpeedSpamWatcher("BTC", { dispatch: async (a: Alert) => void sent.push(a) } as never, null, DEFAULT_SPAM_PARAMS, async () => ({ address: "", toBlock: 1, bets }), async () => {}, async () => null, undefined, bars);
+    const w = new SpeedSpamWatcher("BTC", { dispatch: async (a: Alert) => void sent.push(a) } as never, null, P5, async () => ({ address: "", toBlock: 1, bets }), async () => {}, async () => null, undefined, bars);
     for (let k = 27; k <= 35; k++) await w.scan(T0 + k * MIN);
     expect(sent.map((a) => [...a.reason][0])).toEqual(["👀", "🔄", "✅"]);
     expect(sent.map((a) => a.reason).join()).not.toContain("0x");
@@ -134,7 +156,7 @@ describe("history bands and control", () => {
   });
   it("the old 1/5–1/3 band still catches 1 of 5", () => {
     const [old] = parseBands("1/5-1/3");
-    expect(spamEvents(run("LLWLLLL"), { ...DEFAULT_SPAM_PARAMS, minWinRate: old!.lo, maxWinRate: old!.hi })).toHaveLength(1);
+    expect(spamEvents5(run("LLWLLLL"), { ...DEFAULT_SPAM_PARAMS, minWinRate: old!.lo, maxWinRate: old!.hi })).toHaveLength(1);
   });
   it("control draws repeatable random closes away from events and scores both sides", () => {
     const bars: Candle[] = Array.from({ length: 300 }, (_, i) => ({ openTime: T0 + i * 5 * MIN, open: 0, high: 0, low: 0, close: 100 + i, volume: 1, closeTime: 0 }));
