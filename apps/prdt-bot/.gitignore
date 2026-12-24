@@ -10,3 +10,5 @@ data/*
 
 # Build output
 dist/
+# The rebuilt fade journal (alert times and prices only) is read by the fade-watch merge step.
+!reports/fade-journal-rebuilt.jsonl
