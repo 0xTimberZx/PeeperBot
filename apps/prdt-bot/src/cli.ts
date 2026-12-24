@@ -1834,7 +1834,7 @@ async function cmdPancakeBursts(flags: Map<string, string>): Promise<void> {
 
 /**
  * Track one wallet spamming a direction on Speed Markets while winning only
- * 1/5 to 1/3 of it. Read-only; never names a wallet.
+ * 1/4 to 1/3 of it. Read-only; never names a wallet.
  *   speedspam                    what is happening now (prints, sends nothing)
  *   speedspam --watch [--every 60] [--minutes N]   poll and alert (console, plus Telegram/Discord if set in .env)
  *   speedspam --test             send one sample alert
@@ -1864,13 +1864,13 @@ async function cmdSpeedSpam(flags: Map<string, string>): Promise<void> {
     const c1 = await fetchSpan(`${asset}USDT`, "1m", start, Math.min(Date.now(), end + 3 * 3_600_000), `data/candles-${asset}USDT-1m.json`);
     const be = 1 / cfg.payout;
     const day = (t: number): string => new Date(t).toISOString().slice(0, 10);
-    console.log(`═══════ One wallet spamming a side, winning 1/5–1/3 · ${asset} · Speed Markets, Arbitrum ═══════`);
+    console.log(`═══════ One wallet spamming a side, winning 1/4–1/3 · ${asset} · Speed Markets, Arbitrum ═══════`);
     console.log(`${bets.length} USDC/USDT bets · ${day(start)} → ${day(end)} · contract's own results · prices FEED_SOURCE=${process.env.FEED_SOURCE ?? "binance"}`);
     console.log(`≥ 80% of the wallet's settled short bets (expiry ≤ 15m) on one side · entry = 5m close at/after the event · flat loses · breakeven ${(be * 100).toFixed(1)}%`);
     console.log("win rate (Wilson 95% floor) n · halves and thirds are equal calendar slices, oldest first\n");
     for (const w of [60, 120]) {
       for (const n of [5, 10]) {
-        for (const [band, lo, hi] of [["won 1/5–1/3", 1 / 5, 1 / 3], ["won under 1/5 (for comparison)", 0, 1 / 5 - 1e-6]] as const) {
+        for (const [band, lo, hi] of [["won 1/4–1/3", 1 / 4, 1 / 3], ["won under 1/4 (for comparison)", 0, 1 / 4 - 1e-6]] as const) {
           const ev = spamEvents(bets, { ...p, windowMs: w * 60_000, minBets: n, minWinRate: lo, maxWinRate: hi });
           console.log(formatSpamRows(`${band} · ≥${n} bets in ${w}m`, ev, scoreSpam(ev, c5, start, end), be) + "\n");
           if (lo > 0) console.log(formatFollowStats(`${band} · ≥${n} bets in ${w}m · 2h`, followStats(ev, c1, start, end)) + "\n");
@@ -1882,7 +1882,7 @@ async function cmdSpeedSpam(flags: Map<string, string>): Promise<void> {
   if (flags.get("test") === "true") {
     await buildDispatcher(cfg).dispatch({
       symbol: `${asset}USDT`, timeframeMin: 0, direction: "NONE", confidence: 0, entryPrice: 0,
-      reason: `✅ TEST: the Speed Markets tracker is on. You'll get a message when one trader keeps betting one side of ${asset} and wins only 1/5 to 1/3 of the time. For 2 hours after that you'll also hear when the move fades and when it is fully back. Nothing is being called now.`,
+      reason: `✅ TEST: the Speed Markets tracker is on. You'll get a message when one trader keeps betting one side of ${asset} and wins only 1/4 to 1/3 of the time. For 2 hours after that you'll also hear when the move fades and when it is fully back. Nothing is being called now.`,
       strategy: "speed-spam", live: false, ts: Date.now(), kind: "info",
     });
     return;
@@ -1899,7 +1899,7 @@ async function cmdSpeedSpam(flags: Map<string, string>): Promise<void> {
     };
     console.log(`${asset} short bets, last ${p.windowMs / 60_000}m: ${recent.length} from ${new Set(recent.map((b) => b.wallet)).size} wallets · ${side("UP")} · ${side("DOWN")}`);
     const now = events.filter((e) => e.time > since);
-    if (now.length === 0) console.log("nobody is spamming one side at a 1/5–1/3 win rate");
+    if (now.length === 0) console.log("nobody is spamming one side at a 1/4–1/3 win rate");
     for (const e of now) console.log(`${new Date(e.time).toISOString().slice(11, 16)} UTC · one wallet betting ${e.side}: won ${e.wins} of ${e.bets}`);
     return;
   }

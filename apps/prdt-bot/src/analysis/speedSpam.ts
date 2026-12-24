@@ -2,7 +2,7 @@
 //
 // Definition (fixed before looking at results): within the last W, one wallet
 // has ≥ N settled short bets (expiry ≤ 15 min) on the same side, that side is
-// ≥ 80% of its settled short bets, and it won between 1/5 and 1/3 of them.
+// ≥ 80% of its settled short bets, and it won between 1/4 and 1/3 of them.
 // An event fires when a wallet enters that state (checked each time one of its
 // bets settles), then not again for that wallet and side for W.
 //
@@ -24,7 +24,7 @@ export interface SpamParams {
   maxWinRate: number;
 }
 
-export const DEFAULT_SPAM_PARAMS: SpamParams = { windowMs: 120 * MIN, minBets: 5, minShare: 0.8, minWinRate: 1 / 5, maxWinRate: 1 / 3 };
+export const DEFAULT_SPAM_PARAMS: SpamParams = { windowMs: 120 * MIN, minBets: 5, minShare: 0.8, minWinRate: 1 / 4, maxWinRate: 1 / 3 };
 
 export interface SpamEvent {
   /** When the settling bet put the wallet in the state (ms). */
