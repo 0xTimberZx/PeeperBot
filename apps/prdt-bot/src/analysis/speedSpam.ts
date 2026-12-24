@@ -1,8 +1,9 @@
 // One wallet spamming one direction on Speed Markets while losing most of it.
 //
-// Definition (fixed before looking at results): within the last W, one wallet
-// has ≥ N settled short bets (expiry ≤ 15 min) on the same side, that side is
-// ≥ 80% of its settled short bets, and it won between 1/4 and 1/3 of them.
+// Definition: within the last W, one wallet has ≥ N settled short bets (expiry
+// ≤ 15 min) on the same side, that side is ≥ 80% of its settled short bets, and
+// it won between 1/4 and 1/3 of them. Short runs count too: with 3 or 4 bets,
+// a scoreboard of 0 or 1 won (0/3, 0/4, 1/3, 1/4) is enough.
 // An event fires when a wallet enters that state (checked each time one of its
 // bets settles), then not again for that wallet and side for W.
 //
@@ -22,9 +23,11 @@ export interface SpamParams {
   minShare: number;
   minWinRate: number;
   maxWinRate: number;
+  /** Runs of up to this many bets have no lower bound on wins (0/3 and 0/4 count). 0 = off. */
+  noFloorUpTo?: number;
 }
 
-export const DEFAULT_SPAM_PARAMS: SpamParams = { windowMs: 120 * MIN, minBets: 5, minShare: 0.8, minWinRate: 1 / 4, maxWinRate: 1 / 3 };
+export const DEFAULT_SPAM_PARAMS: SpamParams = { windowMs: 120 * MIN, minBets: 3, minShare: 0.8, minWinRate: 1 / 4, maxWinRate: 1 / 3, noFloorUpTo: 4 };
 
 export interface SpamEvent {
   /** When the settling bet put the wallet in the state (ms). */
@@ -65,7 +68,8 @@ export function spamEvents(bets: readonly ScoredBet[], p: SpamParams = DEFAULT_S
         const mine = win.filter((b) => b.direction === side);
         const wins = mine.filter((b) => b.lost === false).length;
         const rate = wins / mine.length;
-        const met = mine.length >= p.minBets && mine.length / win.length >= p.minShare - EPS && rate >= p.minWinRate - EPS && rate <= p.maxWinRate + EPS;
+        const floor = mine.length <= (p.noFloorUpTo ?? 0) ? 0 : p.minWinRate;
+        const met = mine.length >= p.minBets && mine.length / win.length >= p.minShare - EPS && rate >= floor - EPS && rate <= p.maxWinRate + EPS;
         if (met && !on[side] && t - fired[side] >= p.windowMs) {
           out.push({ time: t, side, wins, bets: mine.length, since: Math.min(...mine.map((b) => b.createdAt)), wallet });
           fired[side] = t;
