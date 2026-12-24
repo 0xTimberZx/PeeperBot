@@ -284,7 +284,9 @@ describe("timed plays: leverage open or not, and how they won", () => {
     const rec = await book.handle("record", 6, T0 + 9 * MIN);
     expect(rec).toMatch(/Leverage open\s*: 1 of 1 won/);
     expect(rec).toMatch(/Paper \(not placed\): 1 of 1 won/);
-    expect(rec).toContain("Too few to compare");
+    expect(rec).toContain("too few to compare");
+    expect(rec).toMatch(/30 min or less\s*: 1 of 1 won/);
+    expect(rec).toMatch(/2h or more\s*: none yet/);
     expect(readFileSync(join(dir, "position-results.jsonl"), "utf8").trim().split("\n")).toHaveLength(2);
   });
 });
