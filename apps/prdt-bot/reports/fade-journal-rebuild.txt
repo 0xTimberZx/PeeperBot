@@ -1,0 +1,44 @@
+$ FEED_SOURCE=okx npm run fadejournal -- --logs <dir of fade-watch job logs>
+# Source: every fade-watch job log the GitHub API returned (307 logs from 419 runs, 2026-11-10 → 2026-12-24;
+# the other runs were cancelled while queued and never ran a job). Output: reports/fade-journal-rebuilt.jsonl.
+#
+# How each row was rebuilt
+#   ts, symbol, bet, holdMin, alertPrice  from the alert line in the log
+#   barClose, signalClose, leadPct, ownPct, lateSec, settleAt  recomputed from OKX 5m bars
+#   confirm (MSTR)  as logged; band  recomputed with the watcher's own bandReading() where the log shows the check ran
+#   telegramMessageId  not in the logs, so left out
+#
+# Finding while rebuilding: the journal's alertPrice is NOT the 5m bar close. The watcher takes the last candle it
+# fetched, which 3s after the close is the newly opened bar. So alertPrice is the live price a few seconds after the
+# close. All 127 alerts whose displayed price differs from the bar close fall inside the first minute's range of the
+# next bar. That matches the field's comment ("what you could actually get"), so it is not a bug. But the newer alert
+# format rounds that price to the dollar, so 7 rebuilt calls (listed below) could score either way.
+#
+# Bot's own journal at its last report (2026-12-24 02:17Z): 251 alerts, win 56.6% (95% floor 50.4%).
+# The live journal itself could not be read here: the artifact download host is blocked from this session.
+# So the 251 vs 286 comparison is by count and win rate only, not row by row.
+
+═══════ Fade journal rebuilt from job logs ═══════
+307 job logs · 286 distinct 30m alerts · 2026-11-10 → 2026-12-23 · prices okx 5m (settle: 1m)
+the bot's own journal at its last report (2026-12-24T02:17Z): 251 alerts → 35 recovered
+written: reports/fade-journal-rebuilt.jsonl (286 rows, FadeJournal format; no Telegram message ids — they are not in the logs)
+  BTCUSDT    143
+  ETHUSDT    143
+  by month: 2026-11 106 · 2026-12 180
+  with MSTR reading: 203 · with 24h band: 197
+
+Scored like fadewatch --report (from the alert price, flat = loss, breakeven 52.6%):
+  286 settled · 0 pending · win 58.0% (95% floor 52.3%)
+  BTCUSDT    n=143  win 58.7%
+  ETHUSDT    n=143  win 57.3%
+  7 call(s) settled within the ±$0.50 rounding of the displayed alert price — their result could flip:
+    ETHUSDT 2026-11-29T21:35Z  alert 1643  settle 1642.81
+    ETHUSDT 2026-11-30T01:35Z  alert 1653  settle 1653.31
+    ETHUSDT 2026-12-01T15:30Z  alert 1699  settle 1699.22
+    ETHUSDT 2026-12-04T01:00Z  alert 1612  settle 1612.19
+    BTCUSDT 2026-12-06T05:00Z  alert 44037  settle 44036.9
+    ETHUSDT 2026-12-07T19:05Z  alert 1456  settle 1455.62
+    ETHUSDT 2026-12-12T09:45Z  alert 1463  settle 1462.89
+
+Checks against the logs: all 286 setups reproduced from the okx feed at the logged 5m close
+═══════════════════════════════════

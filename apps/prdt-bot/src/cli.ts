@@ -37,7 +37,7 @@ import {
 } from "./analysis/entryAutopsy.js";
 import { analyzeLeadLag, formatLeadLag, wilsonLower, DEFAULT_LEADLAG_PARAMS, type LeadLagParams } from "./analysis/leadLag.js";
 import { analyzeFade, formatFade, DEFAULT_FADE_PARAMS, type FadeParams, type FadeSide } from "./analysis/fade.js";
-import { FadeWatcher, FadeJournal, SKIPPED_NOT_NEAR_LOW, TOP_OF_RANGE, confirmJoined, fadeWatchConfigFromEnv, inNyOpenWindow, isNearLowCall, isTopOfRange, scoreFadeCalls, type FadeCall } from "./watch/fadeWatch.js";
+import { FadeWatcher, FadeJournal, NEAR_LOW_FILTER, SKIPPED_NOT_NEAR_LOW, TOP_OF_RANGE, confirmJoined, fadeWatchConfigFromEnv, inNyOpenWindow, isNearLowCall, isTopOfRange, scoreFadeCalls, type FadeCall } from "./watch/fadeWatch.js";
 import { AaveHealthMonitor, aaveConfigFrom } from "./watch/aaveHealthRun.js";
 import { FadeOutcomeLog, TelegramInbox, callKey, formatRecord, latestOutcomes, withAutoMissed, yourRecord } from "./watch/fadeReplies.js";
 import { SubscriberStore } from "./watch/subscribers.js";
@@ -49,6 +49,8 @@ import { upDownTrades, upDownStats, formatUpDown, thirdsOf, DEFAULT_UPDOWN_PARAM
 import { vaTrades, formatVa, DEFAULT_VA_PARAMS } from "./analysis/vaBreakout.js";
 import { formatHedge, DEFAULT_HEDGE_PARAMS, HEDGE_SIZES, LEVERAGES, type HedgeTrade } from "./analysis/hedge.js";
 import { findFadeEvents } from "./analysis/fade.js";
+import { buildPairs, clockCalls, formatMiddle, type Call } from "./analysis/middle.js";
+import { parseLoggedAlerts, dedupeLogged, mergeJournal, rebuildCalls, roundingMargin, toJsonl, type LoggedAlert } from "./analysis/journalRebuild.js";
 import { analyzePostExpiry, formatPostExpiry, parseAlertLog, dedupeAlerts, type LiveAlert } from "./analysis/postExpiry.js";
 import { alignSeries } from "./analysis/leadLag.js";
 import { scoreBets, CONTROL_K, bars5, formatBursts, isShort, HOLDS, runBurstGrid, GRID_WINDOWS_MIN, GRID_MIN_LOSERS, type BurstBet } from "./analysis/speedBursts.js";
@@ -1424,6 +1426,168 @@ async function cmdHedge(flags: Map<string, string>): Promise<void> {
 }
 
 /**
+ * The middle: a first 30m binary bet, then an OPPOSITE bet for the same expiry
+ * once price has moved g in the first bet's favour within k minutes. Entries:
+ * every fade call (default fade params, bet UP) and, as a control, every 30m on
+ * the clock (UP-first and DOWN-first). Scored on 1m bars from one venue
+ * (FEED_SOURCE, default okx), cached in data/. Research only.
+ *   middle [--days 540] [--skip-days N] [--target BTCUSDT,ETHUSDT] [--entries fade,clock]
+ */
+async function cmdMiddle(flags: Map<string, string>): Promise<void> {
+  const cfg = loadConfig();
+  const lead = (flags.get("lead") ?? cfg.signalSymbol ?? "COREUSDT").toUpperCase();
+  const targets = (flags.get("target") ?? "BTCUSDT,ETHUSDT").toUpperCase().split(",").filter((x) => x.length > 0);
+  const entries = (flags.get("entries") ?? "fade,clock").toLowerCase().split(",");
+  const days = Number(flags.get("days") ?? 540);
+  const skipDays = Number(flags.get("skip-days") ?? 0);
+  const count = Math.ceil((days * 1440) / 5);
+  const end = Math.floor((Date.now() - skipDays * 86_400_000) / 300_000) * 300_000;
+  const start = end - days * 86_400_000;
+  const source = (process.env.FEED_SOURCE ?? "okx").trim().toLowerCase();
+
+  let leadCandles: Candle[] = [];
+  const fade5m: Candle[][] = [];
+  if (entries.includes("fade")) {
+    console.error(`[middle] fetching ${count} × 5m bars each for ${[lead, ...targets].join(", ")}…`);
+    leadCandles = await fetchHistory({ symbol: lead, interval: "5m", count, endTime: end });
+    for (const symbol of targets) fade5m.push(await fetchHistory({ symbol, interval: "5m", count, endTime: end }));
+  }
+
+  for (let k = 0; k < targets.length; k++) {
+    const symbol = targets[k]!;
+    const c1 = await fetchSpan(symbol, "1m", start - 60_000, end + 31 * 60_000, `data/candles-${symbol}-1m.json`, [source]);
+    const closeAt = new Map<number, number>();
+    for (const c of c1) closeAt.set(c.openTime + 60_000, c.close);
+    const expected = Math.round((end - start) / 60_000);
+    const have = c1.filter((c) => c.openTime >= start && c.openTime < end).length;
+    console.log(`\n${symbol} 1m bars from ${source}: ${have} of ${expected} minutes in the window (${((have / expected) * 100).toFixed(2)}%)`);
+    if (have < expected * 0.95) throw new Error(`[middle] ${symbol}: only ${have}/${expected} 1m bars from ${source} — stopping rather than guessing`);
+    const refPrice = c1[c1.length - 1]?.close ?? 0;
+    const sets: { label: string; calls: Call[] }[] = [];
+    if (entries.includes("fade")) {
+      const { lead: l, btc: tgt } = alignSeries(leadCandles, fade5m[k]!);
+      const events = findFadeEvents(l, tgt, DEFAULT_FADE_PARAMS).filter((e) => e.time + 1 >= start && e.time + 1 < end);
+      sets.push({ label: `${lead} dump-fade calls (UP first) → ${symbol}`, calls: events.map((e) => ({ time: e.time + 1, bet: e.bet })) });
+    }
+    if (entries.includes("clock")) {
+      sets.push({ label: `every 30m on the clock, UP first · ${symbol}`, calls: clockCalls(start, end - 30 * 60_000, "UP") });
+      sets.push({ label: `every 30m on the clock, DOWN first · ${symbol}`, calls: clockCalls(start, end - 30 * 60_000, "DOWN") });
+    }
+    for (const set of sets) {
+      const { pairs, skipped } = buildPairs(closeAt, set.calls);
+      console.log("\n" + formatMiddle(pairs, { label: set.label, from: start, to: end, skipped, refPrice }));
+    }
+  }
+}
+
+/**
+ * Rebuild the fade alert journal from saved fade-watch job logs (the live one
+ * was wiped by cache misses). Writes JSONL in FadeJournal's format and scores it
+ * the way `fadewatch --report` does. Writes a file only; sends nothing.
+ *   fadejournal --logs DIR [--out reports/fade-journal-rebuilt.jsonl]
+ *   fadejournal --merge reports/fade-journal-rebuilt.jsonl [--into data/fade-journal.jsonl]
+ * --merge adds the rebuilt calls the live journal lacks (matched on symbol@barClose),
+ * keeps every live row untouched, backs the old file up first, and is idempotent.
+ */
+async function cmdFadeJournal(flags: Map<string, string>): Promise<void> {
+  const cfg = loadConfig();
+  const mergeFrom = flags.get("merge");
+  if (mergeFrom !== undefined) {
+    const into = flags.get("into") ?? "./data/fade-journal.jsonl";
+    const live = (() => {
+      try {
+        return readFileSync(into, "utf8");
+      } catch {
+        return "";
+      }
+    })();
+    const m = mergeJournal(live, readFileSync(mergeFrom, "utf8"));
+    if (m.added === 0) {
+      console.log(`[fadejournal] ${into}: nothing to add (${m.kept} rows; all ${m.alreadyThere} rebuilt calls already there)`);
+      return;
+    }
+    mkdirSync(dirname(into), { recursive: true });
+    if (live !== "") {
+      const backup = `${into}.bak-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+      writeFileSync(backup, live);
+      console.log(`[fadejournal] backed up the live journal to ${backup}`);
+    }
+    writeFileSync(into, m.text);
+    console.log(`[fadejournal] ${into}: kept ${m.kept} live rows untouched, added ${m.added} recovered calls (${m.alreadyThere} already there) → ${m.kept + m.added} rows`);
+    return;
+  }
+  const logsDir = flags.get("logs");
+  if (logsDir === undefined) throw new Error("--logs DIR is required (a folder of fade-watch job logs, *.txt)");
+  const out = flags.get("out") ?? "reports/fade-journal-rebuilt.jsonl";
+  const lead = (flags.get("lead") ?? cfg.signalSymbol ?? "COREUSDT").toUpperCase();
+  const feed = process.env.FEED_SOURCE ?? "binance";
+  const files = (await readdir(logsDir)).filter((f) => f.endsWith(".txt")).sort();
+  let alerts: LoggedAlert[] = [];
+  let journalCount: { at: string; n: number } | null = null;
+  for (const f of files) {
+    const text = await readFile(`${logsDir}/${f}`, "utf8");
+    alerts.push(...parseLoggedAlerts(text));
+    for (const m of text.matchAll(/^(\S+Z) (\d+) alerts · \d+ settled/gm)) {
+      if (journalCount === null || m[1]! > journalCount.at) journalCount = { at: m[1]!, n: Number(m[2]) };
+    }
+  }
+  alerts = dedupeLogged(alerts).filter((a) => a.holdMin === 30);
+  if (alerts.length === 0) throw new Error(`no fade alerts in ${files.length} log file(s) under ${logsDir}`);
+  const first = alerts[0]!.sentAt;
+  const last = alerts[alerts.length - 1]!.sentAt;
+  const from = first - 2 * 86_400_000; // a full 24h band behind the first call
+  const end = Math.min(Date.now(), last + 3_600_000);
+  const count = Math.ceil((end - from) / 300_000) + 1;
+  const symbols = [...new Set(alerts.map((a) => a.symbol))];
+  const series: Record<string, Candle[]> = {};
+  for (const s of [lead, ...symbols]) {
+    console.error(`[fadejournal] fetching ${count} × 5m bars for ${s} from ${feed}…`);
+    series[s] = await fetchHistory({ symbol: s, interval: "5m", count, endTime: end });
+  }
+  const { calls, issues } = rebuildCalls(alerts, series[lead]!, series, { leadSymbol: lead, params: DEFAULT_FADE_PARAMS, band: NEAR_LOW_FILTER.band });
+  mkdirSync(dirname(out), { recursive: true });
+  writeFileSync(out, toJsonl(calls));
+
+  // Score exactly as `fadewatch --report` does: last 1m close before the settle.
+  const priceAtSettle = async (symbol: string, ts: number): Promise<number | null> => {
+    const page = await fetchKlines({ symbol, interval: "1m", limit: 3, endTime: ts });
+    const done = page.filter((c) => c.closeTime < ts);
+    return done[done.length - 1]?.close ?? null;
+  };
+  const settles = new Map<string, number | null>();
+  const cachedPrice = async (symbol: string, ts: number): Promise<number | null> => {
+    const k = `${symbol}@${ts}`;
+    if (!settles.has(k)) settles.set(k, await priceAtSettle(symbol, ts));
+    return settles.get(k)!;
+  };
+  const score = await scoreFadeCalls(calls, Date.now(), cachedPrice);
+  // Calls the dollar rounding of the displayed price could flip.
+  const unsure = calls.filter((c) => {
+    const s = settles.get(`${c.symbol}@${c.settleAt}`);
+    return s !== undefined && s !== null && Math.abs(s - c.alertPrice) <= roundingMargin(c);
+  });
+  const p = (x: number): string => `${(x * 100).toFixed(1)}%`;
+  const day = (t: number): string => new Date(t).toISOString().slice(0, 10);
+  const byMonth = new Map<string, number>();
+  for (const c of calls) byMonth.set(day(c.ts).slice(0, 7), (byMonth.get(day(c.ts).slice(0, 7)) ?? 0) + 1);
+  console.log(`═══════ Fade journal rebuilt from job logs ═══════`);
+  console.log(`${files.length} job logs · ${alerts.length} distinct 30m alerts · ${day(first)} → ${day(last)} · prices ${feed} 5m (settle: 1m)`);
+  if (journalCount !== null) console.log(`the bot's own journal at its last report (${journalCount.at.slice(0, 16)}Z): ${journalCount.n} alerts → ${calls.length - journalCount.n} recovered`);
+  console.log(`written: ${out} (${calls.length} rows, FadeJournal format; no Telegram message ids — they are not in the logs)`);
+  for (const s of symbols) console.log(`  ${s.padEnd(10)} ${calls.filter((c) => c.symbol === s).length}`);
+  console.log(`  by month: ${[...byMonth].map(([m, n]) => `${m} ${n}`).join(" · ")}`);
+  console.log(`  with MSTR reading: ${calls.filter((c) => c.confirm !== undefined).length} · with 24h band: ${calls.filter((c) => c.band !== undefined).length}`);
+  console.log(`\nScored like fadewatch --report (from the alert price, flat = loss, breakeven ${p(1 / cfg.payout)}):`);
+  console.log(`  ${score.settled} settled · ${score.pending} pending · win ${p(score.winRate)} (95% floor ${p(score.wilsonLow)})`);
+  for (const [s, b] of Object.entries(score.bySymbol)) console.log(`  ${s.padEnd(10)} n=${b.n}  win ${p(b.wins / b.n)}`);
+  console.log(`  ${unsure.length} call(s) settled within the ±$0.50 rounding of the displayed alert price — their result could flip:`);
+  for (const c of unsure) console.log(`    ${c.symbol} ${new Date(c.ts).toISOString().slice(0, 16)}Z  alert ${c.alertPrice}  settle ${settles.get(`${c.symbol}@${c.settleAt}`)}`);
+  console.log(`\nChecks against the logs: ${issues.length === 0 ? `all ${calls.length} setups reproduced from the ${feed} feed at the logged 5m close` : `${issues.length} issue(s)`}`);
+  for (const i of issues) console.log(`  ${i.symbol} ${new Date(i.sentAt).toISOString().slice(0, 19)}Z  ${i.issue}`);
+  console.log("═══════════════════════════════════");
+}
+
+/**
  * After-expiry check: does price run the bet's way right after a 30m call
  * settles, beyond what random windows at the same clock time do? Research only.
  * Backtest calls = the live fade rule (default fade params) on BTC/ETH; with
@@ -1484,7 +1648,7 @@ async function cmdPostExpiry(flags: Map<string, string>): Promise<void> {
  * 1m histories are thousands of pages), merged and cached in `cachePath`.
  * A cache that already covers the span is reused as is.
  */
-async function fetchSpan(symbol: string, interval: Interval, from: number, to: number, cachePath: string): Promise<Candle[]> {
+async function fetchSpan(symbol: string, interval: Interval, from: number, to: number, cachePath: string, sources?: readonly string[]): Promise<Candle[]> {
   const step = intervalMs(interval);
   const byTime = new Map<number, Candle>();
   try {
@@ -1505,7 +1669,7 @@ async function fetchSpan(symbol: string, interval: Interval, from: number, to: n
   let done = 0;
   const worker = async (): Promise<void> => {
     for (let j = jobs.shift(); j !== undefined; j = jobs.shift()) {
-      for (const c of await fetchHistory({ symbol, interval, count: j.count, endTime: j.end })) byTime.set(c.openTime, c);
+      for (const c of await fetchHistory({ symbol, interval, count: j.count, endTime: j.end, ...(sources ? { sources } : {}) })) byTime.set(c.openTime, c);
       console.error(`[speedbursts] ${symbol} ${interval}: chunk ${++done} done`);
     }
   };
@@ -2121,11 +2285,17 @@ async function main(): Promise<void> {
     case "vabreak":
       await cmdVaBreak(flags);
       break;
+    case "fadejournal":
+      await cmdFadeJournal(flags);
+      break;
     case "postexpiry":
       await cmdPostExpiry(flags);
       break;
     case "hedge":
       await cmdHedge(flags);
+      break;
+    case "middle":
+      await cmdMiddle(flags);
       break;
     case "speedspam":
       await cmdSpeedSpam(flags);
@@ -2189,6 +2359,9 @@ async function main(): Promise<void> {
           `  peeperbot fade      [--lead COREUSDT] [--target BTCUSDT,ETHUSDT] [--days 180] [--side dump|pump|both]\n` +
           `                     #   [--window 30] [--hold 30] [--lead-move 1.5] [--own-move 0.15] [--skip-days 0] [--invert-lead]\n` +
           `                     # backtest: lead + major dumped together → bet the major bounces\n` +
+          `  peeperbot middle    [--days 540] [--skip-days N] [--target BTCUSDT,ETHUSDT] [--entries fade,clock]\n` +
+          `  peeperbot fadejournal --logs DIR [--out reports/fade-journal-rebuilt.jsonl]\n` +
+          `  peeperbot fadejournal --merge reports/fade-journal-rebuilt.jsonl [--into data/fade-journal.jsonl]\n` +
           `  peeperbot postexpiry [--days 540] [--skip-days N] [--target BTCUSDT,ETHUSDT] [--logs DIR]\n` +
           `  peeperbot hedge     [--days 540] [--skip-days N] [--target BTCUSDT,ETHUSDT] [--h 0,0.25,0.5,1,2,5] [--lev 5,10,25,50,100,400]\n` +
           `                     # research: a leveraged perp opposite each fade call, closed at expiry — does it help?\n` +
