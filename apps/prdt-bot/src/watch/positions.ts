@@ -7,6 +7,8 @@
 //   "gauge"                              how past survival gauges held up
 //   "commands" or /help                  this list, with examples
 //   "silent" / "loud"                    mute / unmute gauges and cover-bet ideas
+//   "record"                             timed plays split by leverage open / not, real / paper
+//   "paper btc up 30m"                   a timed play you didn't place (placebo)
 //
 // A leverage position at 25x+ also gets a survival gauge every 4 hours: the
 // rough chance its liquidation level isn't reached before the next major
@@ -101,11 +103,95 @@ export interface Position {
   messageId: number;
   /** When the last survival gauge was sent (ms). */
   lastGaugeAt?: number;
+  /** Timed play: was a leverage position open when it was logged? */
+  levOpen?: boolean;
+  /** Timed play logged but not placed (a placebo for "does my bet move price?"). */
+  paper?: boolean;
+  /** Timed play path, bet-signed: minutes closed ahead, minutes seen, best and worst gain. */
+  ahead?: number;
+  mins?: number;
+  best?: number;
+  worst?: number;
+}
+
+/** How a timed play won or lost, from its path. */
+export type PathGrade = "smooth win" | "bumpy win" | "gave it back" | "loss" | "never ahead";
+export const PATH_GRADES: readonly PathGrade[] = ["smooth win", "bumpy win", "gave it back", "loss", "never ahead"];
+
+/** Smooth = won and closed ahead in ≥ 75% of its minutes; gave it back = lost after being ahead ≥ 50% of them. */
+export function pathGrade(won: boolean, ahead: number, mins: number): PathGrade {
+  const share = mins > 0 ? ahead / mins : 0;
+  if (won) return share >= 0.75 ? "smooth win" : "bumpy win";
+  if (ahead === 0) return "never ahead";
+  return share >= 0.5 ? "gave it back" : "loss";
+}
+
+export interface TimedResult {
+  ts: number;
+  asset: string;
+  side: PosSide;
+  minutes: number;
+  levOpen: boolean;
+  paper: boolean;
+  won: boolean;
+  grade: PathGrade;
+  ahead: number;
+  mins: number;
+  best: number;
+  worst: number;
+  final: number;
+}
+
+/** Your timed plays by whether a leverage position was open, and real vs paper. */
+export function formatTimedRecord(rows: readonly TimedResult[]): string {
+  if (rows.length === 0) return 'No timed plays scored yet. Log them like "btc up 30m" (or "paper btc up 30m" for one you don\'t place).';
+  const pct = (a: number, b: number): string => (b === 0 ? "—" : `${Math.round((100 * a) / b)}%`);
+  const line = (label: string, g: readonly TimedResult[]): string => {
+    if (g.length === 0) return `${label}: none yet`;
+    const won = g.filter((r) => r.won).length;
+    const by = PATH_GRADES.map((k) => `${k} ${g.filter((r) => r.grade === k).length}`).join(" · ");
+    const ahead = g.reduce((a, r) => a + r.ahead, 0) / Math.max(1, g.reduce((a, r) => a + r.mins, 0));
+    return `${label}: ${won} of ${g.length} won (${pct(won, g.length)}) · ahead ${Math.round(ahead * 100)}% of minutes\n    ${by}`;
+  };
+  const real = rows.filter((r) => !r.paper);
+  const paper = rows.filter((r) => r.paper);
+  const out = [
+    `📒 Your timed plays · ${rows.length} scored (by OKX price)`,
+    line("  Leverage open    ", real.filter((r) => r.levOpen)),
+    line("  No leverage open ", real.filter((r) => !r.levOpen)),
+  ];
+  if (paper.length > 0) out.push(line("  Paper (not placed)", paper));
+  out.push(
+    "By length (real plays):",
+    line("  30 min or less   ", real.filter((r) => r.minutes <= 30)),
+    line("  31 min to 2h     ", real.filter((r) => r.minutes > 30 && r.minutes < 120)),
+    line("  2h or more       ", real.filter((r) => r.minutes >= 120))
+  );
+  const a = real.filter((r) => r.levOpen).length;
+  const b = real.filter((r) => !r.levOpen).length;
+  const short = real.filter((r) => r.minutes <= 30).length;
+  const long = real.filter((r) => r.minutes >= 120).length;
+  out.push(
+    a < 20 || b < 20
+      ? `Leverage open vs not: too few to compare yet (about 20 each needed; have ${a} and ${b}). Groups this small can differ by 20+ points from luck alone.`
+      : "Leverage open vs not: compare the win rates and the smooth-win share; a real difference shows up in both."
+  );
+  out.push(
+    short < 20 || long < 20
+      ? `30 min vs 2h+: too few to compare yet (have ${short} and ${long}).`
+      : "30 min vs 2h+: compare the win rates; the fade backtest found 60m worse than 30m, so longer isn't automatically safer."
+  );
+  return out.join("\n");
 }
 
 /** Leverage at or above this gets a survival gauge every GAUGE_EVERY_MS. */
 export const GAUGE_MIN_LEVERAGE = 25;
 export const GAUGE_EVERY_MS = 4 * 3_600_000;
+
+/** Where your scored timed plays are kept (private, never uploaded). */
+export function resultsPath(positionsPath: string): string {
+  return /positions\.json$/.test(positionsPath) ? positionsPath.replace(/positions\.json$/, "position-results.jsonl") : `${positionsPath}.results.jsonl`;
+}
 
 /** Where silent mode is kept: next to the positions file (never uploaded either). */
 export function modePath(positionsPath: string): string {
@@ -155,8 +241,9 @@ export function checkPosition(
   bars: readonly Candle[],
   now: number,
   opts: { suggestCover?: boolean } = {}
-): { messages: string[]; done: boolean; next: Position } {
+): { messages: string[]; done: boolean; next: Position; result?: TimedResult } {
   const next: Position = { ...p, told: [...p.told] };
+  let result: TimedResult | undefined;
   const messages: string[] = [];
   const limit = p.endsAt === null ? now : Math.min(now, p.endsAt);
   const fresh = bars.filter((c) => c.openTime >= p.checkedTo && c.openTime + MIN <= limit).sort((a, b) => a.openTime - b.openTime);
@@ -188,6 +275,15 @@ export function checkPosition(
       );
     }
   }
+  if (p.endsAt !== null && p.leverage === null) {
+    for (const c of fresh) {
+      const g = gain(p, c.close);
+      next.mins = (next.mins ?? 0) + 1;
+      if (g > 0) next.ahead = (next.ahead ?? 0) + 1;
+      next.best = Math.max(next.best ?? g, g);
+      next.worst = Math.min(next.worst ?? g, g);
+    }
+  }
   if (p.endsAt !== null && now >= p.endsAt) {
     // Price at the end: the open of the minute nearest to it.
     const at = Math.round(p.endsAt / MIN) * MIN;
@@ -200,9 +296,20 @@ export function checkPosition(
       messages.push(`⏱️ ${describe(p)}: time's up. ${p.asset} is ${usd(px)}, about ${signed(gain(p, px) * p.leverage, 1)} on margin before fees.`);
     } else {
       const g = gain(p, px);
-      messages.push(`${g > 0 ? "✅" : "❌"} ${describe(p)}: ended ${g > 0 ? "in your favour" : g === 0 ? "flat" : "against you"} at ${usd(px)} (${signed(g)}). By OKX price, so your platform's strike may differ slightly.`);
+      const won = g > 0;
+      const ahead = next.ahead ?? 0;
+      const mins = next.mins ?? 0;
+      const grade = pathGrade(won, ahead, mins);
+      result = {
+        ts: p.openedAt, asset: p.asset, side: p.side, minutes: Math.round((p.endsAt - p.openedAt) / MIN), levOpen: p.levOpen === true, paper: p.paper === true,
+        won, grade, ahead, mins, best: next.best ?? g, worst: next.worst ?? g, final: g,
+      };
+      messages.push(
+        `${won ? "✅" : "❌"} ${p.paper === true ? "Paper · " : ""}${describe(p)}: ended ${won ? "in your favour" : g === 0 ? "flat" : "against you"} at ${usd(px)} (${signed(g)}). By OKX price, so your platform's strike may differ slightly.\n` +
+          `${grade[0]!.toUpperCase()}${grade.slice(1)}: ahead ${ahead} of ${mins} min, best ${signed(next.best ?? g)}, worst ${signed(next.worst ?? g)} · leverage ${p.levOpen === true ? "open" : "not open"}.`
+      );
     }
-    return { messages, done: true, next };
+    return { messages, done: true, next, result };
   }
   if (p.endsAt === null && now - p.openedAt >= MAX_WATCH_MS) {
     messages.push(`💤 ${describe(p)}: I've followed this for 48 hours and am stopping. Send it again if it's still open.`);
@@ -226,6 +333,8 @@ export const OWNER_COMMANDS = [
   "Look:",
   "  positions   what's open",
   "  gauge   how past survival gauges held up",
+  "  record   your timed plays: with vs without a leverage position open, and how they won (smooth, bumpy, gave it back, never ahead)",
+  "  paper btc up 30m   log a bet you DON'T place: scored the same, kept apart in your record",
   "  /streak   the live fade record",
   "Quiet:",
   "  silent   mute the extras (survival gauges, cover-bet ideas); warnings and alerts still come",
@@ -256,6 +365,26 @@ export class PositionBook {
       if (path !== null) this.silent = (JSON.parse(readFileSync(modePath(path), "utf8")) as { silent?: boolean }).silent === true;
     } catch {
       // loud by default
+    }
+  }
+
+  private logResult(r: TimedResult): void {
+    if (this.path === null) return;
+    try {
+      mkdirSync(dirname(this.path), { recursive: true });
+      appendFileSync(resultsPath(this.path), JSON.stringify(r) + "\n");
+    } catch {
+      // the result was still sent
+    }
+  }
+
+  /** Your scored timed plays, oldest first. */
+  timedResults(): TimedResult[] {
+    if (this.path === null) return [];
+    try {
+      return readFileSync(resultsPath(this.path), "utf8").split("\n").filter((l) => l.trim() !== "").map((l) => JSON.parse(l) as TimedResult);
+    } catch {
+      return [];
     }
   }
 
@@ -306,7 +435,9 @@ export class PositionBook {
       return "🔔 Loud: survival gauges every 4h (25x+) and cover-bet ideas (80x+) are back on.";
     }
     if (/^\/?(gauge|gauges|survival)\??$/i.test(text.trim())) return this.gaugeReport(sentAt);
-    const m = parsePosition(text);
+    if (/^\/?(record|my record|results|my results|scoreboard)$/.test(t)) return formatTimedRecord(this.timedResults());
+    const paper = /\bpaper\b/i.test(text);
+    const m = parsePosition(paper ? text.replace(/\bpaper\b/gi, " ") : text);
     if (m === null) return null;
     if (m.kind === "unclear") return m.ask;
     if (m.kind === "list") return this.open.length === 0 ? "No open positions logged." : `Open:\n${this.open.map((p) => `• ${describe(p)}${p.endsAt === null ? "" : `, ends ${hhmm(p.endsAt)} UTC`}`).join("\n")}`;
@@ -354,10 +485,15 @@ export class PositionBook {
       endsAt: m.minutes === null ? null : sentAt + m.minutes * MIN,
       checkedTo: Math.ceil(sentAt / MIN) * MIN, told: [], messageId,
     };
+    if (p.endsAt !== null && p.leverage === null) {
+      p.levOpen = this.open.some((x) => x.leverage !== null && x.endsAt === null);
+      if (paper) p.paper = true;
+    }
     this.open.push(p);
     this.save();
     const liq = roughLiq(p);
-    const parts = [`📝 Logged: ${describe(p)}${p.endsAt === null ? "" : `, ends ${hhmm(p.endsAt)} UTC`}.`];
+    const parts = [`📝 Logged${p.paper === true ? " (paper, not placed)" : ""}: ${describe(p)}${p.endsAt === null ? "" : `, ends ${hhmm(p.endsAt)} UTC`}.`];
+    if (p.levOpen !== undefined) parts.push(`Leverage open: ${p.levOpen ? "yes" : "no"}, kept for your record ("record" to see it).`);
     if (liq !== null) parts.push(`Rough liquidation ${usd(liq)} (a ${(100 / p.leverage!).toFixed(1)}% move against you); the real one is closer because of fees and margin. I'll warn you at ${p.leverage! >= COVER_MIN_LEVERAGE ? "20%, " : ""}halfway and at 80%.`);
     if (p.leverage === null) parts.push("I'll tell you how it ended.");
     parts.push('Send "closed" when you\'re out.');
@@ -455,6 +591,7 @@ export class PositionBook {
       const r = checkPosition(p, bars, now, { suggestCover: !this.silent && !this.open.some((x) => x.endsAt !== null) });
       this.open = r.done ? this.open.filter((x) => x !== p) : this.open.map((x) => (x === p ? r.next : x));
       for (const text of r.messages) out.push({ replyTo: p.messageId, text });
+      if (r.result !== undefined) this.logResult(r.result);
       if (!r.done) {
         const g = await this.maybeGauge(r.next, now);
         if (g !== null) {
