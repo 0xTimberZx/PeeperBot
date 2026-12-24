@@ -1,0 +1,696 @@
+Speed Markets "one wallet spamming a side": the new short-run rule (PR #74) · 2026-12-24
+Research only. No alert, workflow or watcher was changed and no trades were placed. Wallets are anonymous keys and are reported only in aggregate.
+
+Data: bets rebuilt from scratch from the Arbitrum SpeedMarketsAMM logs (0x02D0123a89Ae6ef27419d5EBb158d1ED4Cf24FA3, arb1.arbitrum.io RPC, up to block 536,414,996).
+  BTC 35,292 USDC/USDT bets, 2023-08-07 → 2026-12-24 · ETH 18,073, 2023-08-08 → 2026-12-24 · win/loss is the contract's own result · prices OKX 1m/5m (FEED_SOURCE=okx).
+Check: the earlier band runs reproduce to within the new day's bets. BTC old 1/5–1/3 at 60m/≥5 is 242 events (was 239), at 120m/≥5 207 (was 204). ETH 1/4–1/3 at 120m/≥5 is 142 (was 141).
+  This run read about 230k more blocks (536,182,265 → 536,414,996), which adds about 45 BTC bets.
+Same mechanics as before: ≥80% of the wallet's settled short bets (expiry ≤15m) are on one side · one alert per wallet and side per window · entry at the 5m close at or after the event · a flat result loses · breakeven 52.6%.
+Rules scored (new flag: speedspam --history --short-runs):
+  live default  DEFAULT_SPAM_PARAMS as merged: 3–4 same-side bets with 0 or 1 won (0/3, 1/3, 0/4, 1/4), or 5+ bets with 1/4–1/3 won.
+  exactly j/k   one scoreboard on its own: exactly k same-side bets in the window and exactly j won, when the bet that makes it settles. Each has its own one-per-window limit, so they overlap each other and the live rule.
+  old 5+ band   5+ bets, 1/4–1/3 won (what the tracker sent before PR #74).
+Control: 2,000 random 5m closes, seeded, each at least W away from any event of any rule above, scored UP and DOWN.
+Alerts per day: UTC calendar days with quiet days counted as 0. "Last 90 days" is 2026-09-25 → 2026-12-24.
+Command: FEED_SOURCE=okx npx tsx src/cli.ts speedspam --history --short-runs --asset BTC|ETH --control 2000
+Note: the follow-up block prints "BTC had run" for every asset. In the ETH section below the label was changed to "ETH had run"; the numbers are ETH prices.
+
+═══════ Summary · win rate (Wilson 95% floor) at 30m · follow-up within 2h ═══════
+W=120m (the live window)    events   with wallet 30m   against 30m      faded   returned  new extreme   further adverse move median / 1 in 10
+BTC live default             603     51.9% (47.9%)     48.1% (44.1%)    95.4%   55.3%     54.0%         0.26% / 1.17%
+BTC exactly 0/3              130     49.6% (41.1%)     50.4% (41.9%)    97.5%   51.7%     60.7%         0.33% / 1.44%
+BTC exactly 1/3              327     52.8% (47.3%)     47.2% (41.9%)    96.3%   57.1%     52.1%         0.24% / 0.98%
+BTC exactly 0/4               69     44.9% (33.8%)     55.1% (43.4%)    98.5%   48.5%     47.7%         0.34% / 1.31%
+BTC exactly 1/4              205     57.1% (50.2%)     42.9% (36.3%)    97.2%   53.9%     46.3%         0.24% / 1.12%
+BTC old 5+ band 1/4–1/3      163     44.8% (37.4%)     55.2% (47.5%)    90.8%   50.7%     51.9%         0.30% / 1.22%
+BTC control UP / DOWN       2000     49.6% (47.4%) / 50.4% (48.2%)
+ETH live default             497     56.5% (52.1%)     43.5% (39.2%)    95.0%   56.1%     48.6%         0.30% / 1.39%
+ETH exactly 0/3              105     56.2% (46.6%)     43.8% (34.7%)    93.8%   54.6%     58.2%         0.34% / 1.64%
+ETH exactly 1/3              261     56.7% (50.6%)     43.3% (37.4%)    94.4%   63.8%     45.4%         0.28% / 1.29%
+ETH exactly 0/4               42     54.8% (39.9%)     45.2% (31.2%)    97.6%   48.8%     55.0%         0.33% / 1.65%
+ETH exactly 1/4              152     52.6% (44.7%)     47.4% (39.6%)    95.3%   57.5%     44.6%         0.28% / 1.26%
+ETH old 5+ band 1/4–1/3      142     54.9% (46.7%)     45.1% (37.1%)    96.5%   43.9%     44.5%         0.30% / 1.28%
+ETH control UP / DOWN       2000     49.2% (47.0%) / 50.8% (48.6%)
+("faded" = gave back 1/3 of the run; "returned" = back to the spree's start price; "new extreme" = of those faded, a new extreme after the fade call.)
+Live default at 120m, by the scoreboard that triggered the alert: BTC 0/3 127 · 1/3 321 · 0/4 20 · 1/4 55 · 5+ band 80. ETH 0/3 101 · 1/3 259 · 0/4 12 · 1/4 44 · 5+ band 81.
+At W=60m: BTC live 759 events (30m with wallet 52.5%, floor 48.9%), old band 193. ETH live 566 events (53.8%, floor 49.7%), old band 164. The full tables are below.
+
+Alerts per day (W=120m)       all history (1,235–1,236 days)                last 90 days
+                              median  mean  busiest day                  median  mean  busiest day
+BTC live default              0       0.49  8 (2026-03-23)               1       0.87  5 (2026-12-12)
+BTC old 5+ band               0       0.13  5 (2026-04-02)               0       0.25  3 (2026-10-07)
+ETH live default              0       0.40  6 (2026-03-23)               0       0.38  5 (2026-12-06)
+ETH old 5+ band               0       0.11  5 (2026-03-23)               0       0.08  2 (2026-10-08)
+At W=60m, BTC live: mean 0.61/day over all history (busiest 10), last 90 days median 1, mean 0.93, busiest 6. BTC old band: mean 0.16 (busiest 5), last 90 days mean 0.31.
+The live rule sends about 3.5–4× as many BTC alerts as the old 5+ rule (603 vs 163 events at 120m). In the last 90 days that is about 0.9 a day against 0.25: roughly one a day instead of one or two a week.
+
+Verdict
+1. Short runs do not predict anything tradeable. At every horizon, the live rule and each 0/3, 1/3, 0/4 and 1/4 scoreboard sits within a few points of the random-time control (48–52%).
+   The checker marks no cell PASS in either output: no rule or scoreboard, on BTC or ETH, at 60m or 120m, at 15/30/60/120m, for either side, clears 52.6% on its 95% floor in every half and third.
+   The closest cells:
+     ETH live default, 120m, with the wallet at 30m: 56.5%, floor 52.1%. The point rate is above 52.6% in every slice (58.5/55.5 halves; 60.8/52.9/56.5 thirds), but the slice floors are only 44.6–51.9%.
+       Most of this comes from the 1/3 scoreboard (ETH exactly 1/3: 56.7%, floor 50.6%). The middle third is weak (52.1%, floor 40.8%), and BTC shows nothing like it (51.9%, floor 47.9%).
+     BTC exactly 1/4, 120m, with the wallet at 60m: 59.5%, floor 52.7% on the whole sample. The slice floors are 41.5–52.0% (n = 43–141).
+   About 190 cells were checked (2 assets × 2 windows × 6 rules × 4 horizons × 2 sides), so a few 56–60% readings on a few hundred events are what chance alone would produce.
+   The ETH "bet with the trader" lean is the only pattern that holds its direction across slices. It is worth re-checking on fresh data, but it is not a signal now.
+2. The follow-up looks like the earlier bands. The move against the trader gives back a third 91–99% of the time, but only about half return fully (44–64%), and about half make a new extreme after the fade call (45–61%).
+   The further adverse move from the alert has a median of 0.23–0.34% and a 1-in-10 of 1.0–1.7%. 0/3 is the roughest scoreboard: on both assets it has the most new extremes after a fade (58–61%) and the largest moves (1-in-10 1.4–1.7%).
+3. Volume. On BTC the live default fires about 3.7× as often as the old 5+ rule: 603 vs 163 events at 120m. Over the last 90 days the median is 1 alert a day (mean 0.87, busiest day 5), against a median of 0 for the old rule (mean 0.25, busiest 3).
+   Over all history the median day has no alert under either rule, and the busiest day had 8 alerts under the live rule against 5. Most of the new alerts are 1/3 (53%) and 0/3 (21%).
+4. Deployment note (nothing was changed): .github/workflows/speed-spam-watch.yml passes --min-bets "${SPEEDSPAM_MIN_BETS || 5}" and watches BTC only.
+   With min-bets 5 the 3- and 4-bet scoreboards can never fire. Unless the SPEEDSPAM_MIN_BETS repository variable is set to 3, the running watcher still sends only the old 5+ band, at about 0.25 alerts a day lately.
+Bottom line: the short-run scoreboards add volume (about 1 BTC alert a day instead of one or two a week) but no edge. Like the 5+ band, they are for tracking only.
+
+═════════════════════════════════════ BTC · full output ═════════════════════════════════════
+═══════ One wallet spamming a side, short runs (live rule, 0/3 1/3 0/4 1/4 alone, old 5+ band) · BTC · Speed Markets, Arbitrum ═══════
+35292 USDC/USDT bets · 2023-08-07 → 2026-12-24 · contract's own results · prices FEED_SOURCE=okx
+≥ 80% of the wallet's settled short bets (expiry ≤ 15m) on one side · entry = 5m close at/after the event · flat loses · breakeven 52.6%
+win rate (Wilson 95% floor) n · halves and thirds are equal calendar slices, oldest first
+
+── live default (0–1 of 3–4, or 1/4–1/3 of 5+) · 60m · 759 events (UP 396 · DOWN 363) ──
+  with wallet    H= 15m  53.7% (50.1%) n=756       halves 51.3% (44.9%) n=228 | 54.7% (50.5%) n=528  thirds 51.4% (44.1%) n=179 | 50.3% (42.5%) n=155 | 55.9% (51.2%) n=422
+  against wallet H= 15m  46.3% (42.8%) n=756       halves 48.7% (42.3%) n=228 | 45.3% (41.1%) n=528  thirds 48.6% (41.4%) n=179 | 49.7% (41.9%) n=155 | 44.1% (39.4%) n=422
+  with wallet    H= 30m  52.5% (48.9%) n=756       halves 50.9% (44.4%) n=228 | 53.2% (49.0%) n=528  thirds 52.5% (45.2%) n=179 | 45.8% (38.2%) n=155 | 55.0% (50.2%) n=422
+  against wallet H= 30m  47.5% (43.9%) n=756       halves 49.1% (42.7%) n=228 | 46.8% (42.6%) n=528  thirds 47.5% (40.3%) n=179 | 54.2% (46.3%) n=155 | 45.0% (40.3%) n=422
+  with wallet    H= 60m  53.1% (49.5%) n=755       halves 48.7% (42.3%) n=228 | 55.0% (50.8%) n=527  thirds 50.3% (43.0%) n=179 | 49.7% (41.9%) n=155 | 55.6% (50.8%) n=421
+  against wallet H= 60m  46.8% (43.2%) n=755       halves 51.3% (44.9%) n=228 | 44.8% (40.6%) n=527  thirds 49.7% (42.5%) n=179 | 50.3% (42.5%) n=155 | 44.2% (39.5%) n=421
+  with wallet    H=120m  51.3% (47.7%) n=755       halves 49.1% (42.7%) n=228 | 52.2% (47.9%) n=527  thirds 51.4% (44.1%) n=179 | 45.8% (38.2%) n=155 | 53.2% (48.4%) n=421
+  against wallet H=120m  48.7% (45.2%) n=755       halves 50.9% (44.4%) n=228 | 47.8% (43.6%) n=527  thirds 48.6% (41.4%) n=179 | 54.2% (46.3%) n=155 | 46.8% (42.1%) n=421
+  triggered by: 0/3 176 · 1/3 389 · 0/4 26 · 1/4 70 · 5+ band 98
+  alerts per day, all history 1236 days: median 0/day · mean 0.61 · busiest 10 (2026-03-23) · days with any 392
+  alerts per day, last 90 days 91 days: median 1/day · mean 0.93 · busiest 6 (2026-12-12) · days with any 46
+
+── after the alert · live default (0–1 of 3–4, or 1/4–1/3 of 5+) · 60m · 2h ──
+  followed 654 (BTC had run ≥ 0.1% against the trader)
+  faded (gave back 1/3 of the run)     624 of 654 (95.4%)
+  returned to the start price          382 of 654 (58.4%)
+  returned, once a fade was called     363 of 624 (58.2%)
+  new extreme after the fade call      335 of 624 (53.7%)
+  further move against you, entering at the alert: median 0.23% · 1 in 4 ≥ 0.54% · 1 in 10 ≥ 1.11% · worst 6.24%
+  further move against you, entering at the fade:  median 0.18% · 1 in 4 ≥ 0.48% · 1 in 10 ≥ 1.01% · worst 3.66%
+  bet the trader's side at the fade, H= 30m  51.8% (47.8%) n=624  halves 48.2% (41.3%) n=195 | 53.4% (48.7%) n=429
+  bet the trader's side at the fade, H= 60m  53.5% (49.5%) n=623  halves 49.7% (42.8%) n=195 | 55.1% (50.4%) n=428
+  bet the trader's side at the fade, H=120m  51.7% (47.8%) n=623  halves 49.2% (42.3%) n=195 | 52.8% (48.1%) n=428
+
+── exactly 0/3 · 60m · 183 events (UP 97 · DOWN 86) ──
+  with wallet    H= 15m  50.8% (43.6%) n=183       halves 42.0% (29.4%) n=50 | 54.1% (45.7%) n=133  thirds 39.5% (25.6%) n=38 | 34.5% (19.9%) n=29 | 58.6% (49.5%) n=116
+  against wallet H= 15m  49.2% (42.0%) n=183       halves 58.0% (44.2%) n=50 | 45.9% (37.6%) n=133  thirds 60.5% (44.7%) n=38 | 65.5% (47.3%) n=29 | 41.4% (32.8%) n=116
+  with wallet    H= 30m  50.3% (43.1%) n=183       halves 44.0% (31.2%) n=50 | 52.6% (44.2%) n=133  thirds 44.7% (30.1%) n=38 | 44.8% (28.4%) n=29 | 53.4% (44.4%) n=116
+  against wallet H= 30m  49.7% (42.6%) n=183       halves 56.0% (42.3%) n=50 | 47.4% (39.1%) n=133  thirds 55.3% (39.7%) n=38 | 55.2% (37.5%) n=29 | 46.6% (37.7%) n=116
+  with wallet    H= 60m  51.6% (44.4%) n=182       halves 48.0% (34.8%) n=50 | 53.0% (44.6%) n=132  thirds 44.7% (30.1%) n=38 | 44.8% (28.4%) n=29 | 55.7% (46.5%) n=115
+  against wallet H= 60m  48.4% (41.2%) n=182       halves 52.0% (38.5%) n=50 | 47.0% (38.7%) n=132  thirds 55.3% (39.7%) n=38 | 55.2% (37.5%) n=29 | 44.3% (35.6%) n=115
+  with wallet    H=120m  51.1% (43.9%) n=182       halves 48.0% (34.8%) n=50 | 52.3% (43.8%) n=132  thirds 50.0% (34.8%) n=38 | 41.4% (25.5%) n=29 | 53.9% (44.8%) n=115
+  against wallet H=120m  48.9% (41.7%) n=182       halves 52.0% (38.5%) n=50 | 47.7% (39.4%) n=132  thirds 50.0% (34.8%) n=38 | 58.6% (40.7%) n=29 | 46.1% (37.3%) n=115
+  alerts per day, all history 1236 days: median 0/day · mean 0.15 · busiest 4 (2026-04-22) · days with any 148
+  alerts per day, last 90 days 91 days: median 0/day · mean 0.21 · busiest 2 (2026-12-12) · days with any 17
+
+── after the alert · exactly 0/3 · 60m · 2h ──
+  followed 171 (BTC had run ≥ 0.1% against the trader)
+  faded (gave back 1/3 of the run)     166 of 171 (97.1%)
+  returned to the start price          84 of 171 (49.1%)
+  returned, once a fade was called     81 of 166 (48.8%)
+  new extreme after the fade call      101 of 166 (60.8%)
+  further move against you, entering at the alert: median 0.30% · 1 in 4 ≥ 0.67% · 1 in 10 ≥ 1.40% · worst 2.89%
+  further move against you, entering at the fade:  median 0.27% · 1 in 4 ≥ 0.55% · 1 in 10 ≥ 1.31% · worst 2.99%
+  bet the trader's side at the fade, H= 30m  50.6% (43.1%) n=166  halves 41.7% (28.8%) n=48 | 54.2% (45.3%) n=118
+  bet the trader's side at the fade, H= 60m  52.7% (45.1%) n=165  halves 41.7% (28.8%) n=48 | 57.3% (48.2%) n=117
+  bet the trader's side at the fade, H=120m  49.7% (42.2%) n=165  halves 47.9% (34.5%) n=48 | 50.4% (41.5%) n=117
+
+── exactly 1/3 · 60m · 396 events (UP 201 · DOWN 195) ──
+  with wallet    H= 15m  53.9% (49.0%) n=395       halves 54.3% (45.7%) n=127 | 53.7% (47.8%) n=268  thirds 55.2% (45.3%) n=96 | 54.9% (44.1%) n=82 | 53.0% (46.4%) n=217
+  against wallet H= 15m  46.1% (41.2%) n=395       halves 45.7% (37.3%) n=127 | 46.3% (40.4%) n=268  thirds 44.8% (35.2%) n=96 | 45.1% (34.8%) n=82 | 47.0% (40.5%) n=217
+  with wallet    H= 30m  53.9% (49.0%) n=395       halves 52.8% (44.1%) n=127 | 54.5% (48.5%) n=268  thirds 54.2% (44.2%) n=96 | 50.0% (39.4%) n=82 | 55.3% (48.6%) n=217
+  against wallet H= 30m  46.1% (41.2%) n=395       halves 47.2% (38.8%) n=127 | 45.5% (39.7%) n=268  thirds 45.8% (36.2%) n=96 | 50.0% (39.4%) n=82 | 44.7% (38.2%) n=217
+  with wallet    H= 60m  50.1% (45.2%) n=395       halves 41.7% (33.5%) n=127 | 54.1% (48.1%) n=268  thirds 43.8% (34.3%) n=96 | 50.0% (39.4%) n=82 | 53.0% (46.4%) n=217
+  against wallet H= 60m  49.6% (44.7%) n=395       halves 58.3% (49.6%) n=127 | 45.5% (39.7%) n=268  thirds 56.3% (46.3%) n=96 | 50.0% (39.4%) n=82 | 46.5% (40.0%) n=217
+  with wallet    H=120m  49.1% (44.2%) n=395       halves 41.7% (33.5%) n=127 | 52.6% (46.6%) n=268  thirds 43.8% (34.3%) n=96 | 46.3% (36.0%) n=82 | 52.5% (45.9%) n=217
+  against wallet H=120m  50.9% (46.0%) n=395       halves 58.3% (49.6%) n=127 | 47.4% (41.5%) n=268  thirds 56.3% (46.3%) n=96 | 53.7% (42.9%) n=82 | 47.5% (40.9%) n=217
+  alerts per day, all history 1236 days: median 0/day · mean 0.32 · busiest 6 (2026-03-23) · days with any 278
+  alerts per day, last 90 days 91 days: median 0/day · mean 0.47 · busiest 4 (2026-12-12) · days with any 32
+
+── after the alert · exactly 1/3 · 60m · 2h ──
+  followed 324 (BTC had run ≥ 0.1% against the trader)
+  faded (gave back 1/3 of the run)     306 of 324 (94.4%)
+  returned to the start price          198 of 324 (61.1%)
+  returned, once a fade was called     185 of 306 (60.5%)
+  new extreme after the fade call      159 of 306 (52.0%)
+  further move against you, entering at the alert: median 0.23% · 1 in 4 ≥ 0.57% · 1 in 10 ≥ 1.02% · worst 4.85%
+  further move against you, entering at the fade:  median 0.15% · 1 in 4 ≥ 0.49% · 1 in 10 ≥ 0.93% · worst 3.66%
+  bet the trader's side at the fade, H= 30m  50.3% (44.8%) n=306  halves 43.6% (34.3%) n=101 | 53.7% (46.8%) n=205
+  bet the trader's side at the fade, H= 60m  52.3% (46.7%) n=306  halves 44.6% (35.2%) n=101 | 56.1% (49.3%) n=205
+  bet the trader's side at the fade, H=120m  50.7% (45.1%) n=306  halves 44.6% (35.2%) n=101 | 53.7% (46.8%) n=205
+
+── exactly 0/4 · 60m · 106 events (UP 52 · DOWN 54) ──
+  with wallet    H= 15m  52.8% (43.4%) n=106       halves 48.5% (32.5%) n=33 | 54.8% (43.4%) n=73  thirds 50.0% (32.6%) n=28 | 59.1% (38.7%) n=22 | 51.8% (39.0%) n=56
+  against wallet H= 15m  46.2% (37.0%) n=106       halves 48.5% (32.5%) n=33 | 45.2% (34.3%) n=73  thirds 50.0% (32.6%) n=28 | 36.4% (19.7%) n=22 | 48.2% (35.7%) n=56
+  with wallet    H= 30m  51.9% (42.5%) n=106       halves 54.5% (38.0%) n=33 | 50.7% (39.5%) n=73  thirds 53.6% (35.8%) n=28 | 45.5% (26.9%) n=22 | 53.6% (40.7%) n=56
+  against wallet H= 30m  48.1% (38.8%) n=106       halves 45.5% (29.8%) n=33 | 49.3% (38.2%) n=73  thirds 46.4% (29.5%) n=28 | 54.5% (34.7%) n=22 | 46.4% (34.0%) n=56
+  with wallet    H= 60m  57.1% (47.6%) n=105       halves 60.6% (43.7%) n=33 | 55.6% (44.1%) n=72  thirds 57.1% (39.1%) n=28 | 54.5% (34.7%) n=22 | 58.2% (45.0%) n=55
+  against wallet H= 60m  42.9% (33.8%) n=105       halves 39.4% (24.7%) n=33 | 44.4% (33.5%) n=72  thirds 42.9% (26.5%) n=28 | 45.5% (26.9%) n=22 | 41.8% (29.7%) n=55
+  with wallet    H=120m  48.6% (39.2%) n=105       halves 57.6% (40.8%) n=33 | 44.4% (33.5%) n=72  thirds 60.7% (42.4%) n=28 | 31.8% (16.4%) n=22 | 49.1% (36.4%) n=55
+  against wallet H=120m  51.4% (42.0%) n=105       halves 42.4% (27.2%) n=33 | 55.6% (44.1%) n=72  thirds 39.3% (23.6%) n=28 | 68.2% (47.3%) n=22 | 50.9% (38.1%) n=55
+  alerts per day, all history 1236 days: median 0/day · mean 0.09 · busiest 3 (2024-01-19) · days with any 88
+  alerts per day, last 90 days 91 days: median 0/day · mean 0.12 · busiest 2 (2026-12-24) · days with any 10
+
+── after the alert · exactly 0/4 · 60m · 2h ──
+  followed 100 (BTC had run ≥ 0.1% against the trader)
+  faded (gave back 1/3 of the run)     96 of 100 (96.0%)
+  returned to the start price          52 of 100 (52.0%)
+  returned, once a fade was called     50 of 96 (52.1%)
+  new extreme after the fade call      49 of 96 (51.0%)
+  further move against you, entering at the alert: median 0.23% · 1 in 4 ≥ 0.52% · 1 in 10 ≥ 0.97% · worst 2.89%
+  further move against you, entering at the fade:  median 0.20% · 1 in 4 ≥ 0.43% · 1 in 10 ≥ 0.94% · worst 2.99%
+  bet the trader's side at the fade, H= 30m  50.0% (40.2%) n=96  halves 51.6% (34.8%) n=31 | 49.2% (37.5%) n=65
+  bet the trader's side at the fade, H= 60m  50.5% (40.6%) n=95  halves 54.8% (37.8%) n=31 | 48.4% (36.6%) n=64
+  bet the trader's side at the fade, H=120m  46.3% (36.6%) n=95  halves 58.1% (40.8%) n=31 | 40.6% (29.5%) n=64
+
+── exactly 1/4 · 60m · 235 events (UP 133 · DOWN 102) ──
+  with wallet    H= 15m  48.5% (42.2%) n=233       halves 47.9% (36.7%) n=71 | 48.8% (41.2%) n=162  thirds 51.0% (37.7%) n=51 | 43.1% (31.2%) n=58 | 50.0% (41.3%) n=124
+  against wallet H= 15m  51.5% (45.1%) n=233       halves 52.1% (40.7%) n=71 | 51.2% (43.6%) n=162  thirds 49.0% (35.9%) n=51 | 56.9% (44.1%) n=58 | 50.0% (41.3%) n=124
+  with wallet    H= 30m  52.4% (46.0%) n=233       halves 40.8% (30.2%) n=71 | 57.4% (49.7%) n=162  thirds 41.2% (28.8%) n=51 | 46.6% (34.3%) n=58 | 59.7% (50.9%) n=124
+  against wallet H= 30m  47.6% (41.3%) n=233       halves 59.2% (47.5%) n=71 | 42.6% (35.2%) n=162  thirds 58.8% (45.2%) n=51 | 53.4% (40.8%) n=58 | 40.3% (32.1%) n=124
+  with wallet    H= 60m  55.4% (48.9%) n=233       halves 52.1% (40.7%) n=71 | 56.8% (49.1%) n=162  thirds 56.9% (43.3%) n=51 | 53.4% (40.8%) n=58 | 55.6% (46.9%) n=124
+  against wallet H= 60m  44.2% (38.0%) n=233       halves 47.9% (36.7%) n=71 | 42.6% (35.2%) n=162  thirds 43.1% (30.5%) n=51 | 46.6% (34.3%) n=58 | 43.5% (35.1%) n=124
+  with wallet    H=120m  54.5% (48.1%) n=233       halves 45.1% (34.0%) n=71 | 58.6% (50.9%) n=162  thirds 43.1% (30.5%) n=51 | 53.4% (40.8%) n=58 | 59.7% (50.9%) n=124
+  against wallet H=120m  45.5% (39.2%) n=233       halves 54.9% (43.4%) n=71 | 41.4% (34.1%) n=162  thirds 56.9% (43.3%) n=51 | 46.6% (34.3%) n=58 | 40.3% (32.1%) n=124
+  alerts per day, all history 1236 days: median 0/day · mean 0.19 · busiest 5 (2025-09-21) · days with any 171
+  alerts per day, last 90 days 91 days: median 0/day · mean 0.25 · busiest 2 (2026-09-27) · days with any 19
+
+── after the alert · exactly 1/4 · 60m · 2h ──
+  followed 198 (BTC had run ≥ 0.1% against the trader)
+  faded (gave back 1/3 of the run)     192 of 198 (97.0%)
+  returned to the start price          106 of 198 (53.5%)
+  returned, once a fade was called     104 of 192 (54.2%)
+  new extreme after the fade call      105 of 192 (54.7%)
+  further move against you, entering at the alert: median 0.26% · 1 in 4 ≥ 0.54% · 1 in 10 ≥ 1.12% · worst 3.55%
+  further move against you, entering at the fade:  median 0.20% · 1 in 4 ≥ 0.51% · 1 in 10 ≥ 1.14% · worst 3.51%
+  bet the trader's side at the fade, H= 30m  50.0% (43.0%) n=192  halves 41.9% (30.5%) n=62 | 53.8% (45.3%) n=130
+  bet the trader's side at the fade, H= 60m  51.0% (44.0%) n=192  halves 46.8% (34.9%) n=62 | 53.1% (44.5%) n=130
+  bet the trader's side at the fade, H=120m  50.0% (43.0%) n=192  halves 37.1% (26.2%) n=62 | 56.2% (47.6%) n=130
+
+── old 5+ band 1/4–1/3 · 60m · 193 events (UP 99 · DOWN 94) ──
+  with wallet    H= 15m  56.0% (48.9%) n=193       halves 40.5% (26.3%) n=37 | 59.6% (51.8%) n=156  thirds 44.1% (28.9%) n=34 | 53.1% (36.4%) n=32 | 59.8% (51.1%) n=127
+  against wallet H= 15m  44.0% (37.2%) n=193       halves 59.5% (43.5%) n=37 | 40.4% (33.0%) n=156  thirds 55.9% (39.5%) n=34 | 46.9% (30.9%) n=32 | 40.2% (32.0%) n=127
+  with wallet    H= 30m  48.7% (41.7%) n=193       halves 40.5% (26.3%) n=37 | 50.6% (42.9%) n=156  thirds 41.2% (26.4%) n=34 | 40.6% (25.5%) n=32 | 52.8% (44.1%) n=127
+  against wallet H= 30m  51.3% (44.3%) n=193       halves 59.5% (43.5%) n=37 | 49.4% (41.6%) n=156  thirds 58.8% (42.2%) n=34 | 59.4% (42.3%) n=32 | 47.2% (38.8%) n=127
+  with wallet    H= 60m  51.3% (44.3%) n=193       halves 48.6% (33.4%) n=37 | 51.9% (44.1%) n=156  thirds 50.0% (34.1%) n=34 | 46.9% (30.9%) n=32 | 52.8% (44.1%) n=127
+  against wallet H= 60m  48.7% (41.7%) n=193       halves 51.4% (35.9%) n=37 | 48.1% (40.4%) n=156  thirds 50.0% (34.1%) n=34 | 53.1% (36.4%) n=32 | 47.2% (38.8%) n=127
+  with wallet    H=120m  53.4% (46.3%) n=193       halves 54.1% (38.4%) n=37 | 53.2% (45.4%) n=156  thirds 58.8% (42.2%) n=34 | 43.8% (28.2%) n=32 | 54.3% (45.7%) n=127
+  against wallet H=120m  46.6% (39.7%) n=193       halves 45.9% (31.0%) n=37 | 46.8% (39.1%) n=156  thirds 41.2% (26.4%) n=34 | 56.3% (39.3%) n=32 | 45.7% (37.3%) n=127
+  alerts per day, all history 1236 days: median 0/day · mean 0.16 · busiest 5 (2026-04-07) · days with any 126
+  alerts per day, last 90 days 91 days: median 0/day · mean 0.31 · busiest 4 (2026-09-27) · days with any 19
+
+── after the alert · old 5+ band 1/4–1/3 · 60m · 2h ──
+  followed 172 (BTC had run ≥ 0.1% against the trader)
+  faded (gave back 1/3 of the run)     161 of 172 (93.6%)
+  returned to the start price          102 of 172 (59.3%)
+  returned, once a fade was called     96 of 161 (59.6%)
+  new extreme after the fade call      79 of 161 (49.1%)
+  further move against you, entering at the alert: median 0.23% · 1 in 4 ≥ 0.51% · 1 in 10 ≥ 1.17% · worst 6.24%
+  further move against you, entering at the fade:  median 0.21% · 1 in 4 ≥ 0.47% · 1 in 10 ≥ 1.07% · worst 4.33%
+  bet the trader's side at the fade, H= 30m  55.9% (48.2%) n=161  halves 60.0% (42.3%) n=30 | 55.0% (46.4%) n=131
+  bet the trader's side at the fade, H= 60m  50.3% (42.7%) n=161  halves 50.0% (33.2%) n=30 | 50.4% (41.9%) n=131
+  bet the trader's side at the fade, H=120m  57.8% (50.0%) n=161  halves 56.7% (39.2%) n=30 | 58.0% (49.5%) n=131
+
+── no-event control · 2000 random 5m closes ≥ 60m from any event above (60m) ──
+  bet UP   H= 15m  49.5% (47.3%) n=2000      halves 49.5% (46.4%) n=1035 | 49.5% (46.4%) n=965  thirds 48.1% (44.5%) n=698 | 51.1% (47.3%) n=666 | 49.4% (45.5%) n=636
+  bet DOWN H= 15m  50.4% (48.2%) n=2000      halves 50.4% (47.4%) n=1035 | 50.4% (47.2%) n=965  thirds 51.7% (48.0%) n=698 | 48.9% (45.2%) n=666 | 50.5% (46.6%) n=636
+  bet UP   H= 30m  50.1% (47.9%) n=2000      halves 51.1% (48.1%) n=1035 | 49.0% (45.9%) n=965  thirds 49.4% (45.7%) n=698 | 52.3% (48.5%) n=666 | 48.6% (44.7%) n=636
+  bet DOWN H= 30m  49.9% (47.7%) n=2000      halves 48.8% (45.8%) n=1035 | 51.0% (47.8%) n=965  thirds 50.4% (46.7%) n=698 | 47.7% (44.0%) n=666 | 51.4% (47.5%) n=636
+  bet UP   H= 60m  49.6% (47.5%) n=2000      halves 49.6% (46.5%) n=1035 | 49.7% (46.6%) n=965  thirds 49.4% (45.7%) n=698 | 50.5% (46.7%) n=666 | 49.1% (45.2%) n=636
+  bet DOWN H= 60m  50.3% (48.1%) n=2000      halves 50.3% (47.3%) n=1035 | 50.3% (47.1%) n=965  thirds 50.4% (46.7%) n=698 | 49.5% (45.8%) n=666 | 50.9% (47.1%) n=636
+  bet UP   H=120m  50.6% (48.4%) n=2000      halves 52.0% (48.9%) n=1035 | 49.1% (46.0%) n=965  thirds 52.9% (49.2%) n=698 | 50.5% (46.7%) n=666 | 48.3% (44.4%) n=636
+  bet DOWN H=120m  49.4% (47.2%) n=2000      halves 48.0% (45.0%) n=1035 | 50.9% (47.7%) n=965  thirds 47.1% (43.5%) n=698 | 49.5% (45.8%) n=666 | 51.7% (47.8%) n=636
+
+── live default (0–1 of 3–4, or 1/4–1/3 of 5+) · 120m · 603 events (UP 318 · DOWN 285) ──
+  with wallet    H= 15m  53.2% (49.2%) n=601       halves 56.3% (49.0%) n=183 | 51.9% (47.1%) n=418  thirds 56.0% (47.5%) n=134 | 53.2% (44.5%) n=126 | 52.2% (46.9%) n=341
+  against wallet H= 15m  46.8% (42.8%) n=601       halves 43.7% (36.7%) n=183 | 48.1% (43.3%) n=418  thirds 44.0% (35.9%) n=134 | 46.8% (38.3%) n=126 | 47.8% (42.6%) n=341
+  with wallet    H= 30m  51.9% (47.9%) n=601       halves 52.5% (45.2%) n=183 | 51.7% (46.9%) n=418  thirds 51.5% (43.1%) n=134 | 51.6% (42.9%) n=126 | 52.2% (46.9%) n=341
+  against wallet H= 30m  48.1% (44.1%) n=601       halves 47.5% (40.4%) n=183 | 48.3% (43.6%) n=418  thirds 48.5% (40.2%) n=134 | 48.4% (39.9%) n=126 | 47.8% (42.6%) n=341
+  with wallet    H= 60m  50.3% (46.3%) n=600       halves 47.5% (40.4%) n=183 | 51.6% (46.8%) n=417  thirds 47.0% (38.8%) n=134 | 50.8% (42.2%) n=126 | 51.5% (46.2%) n=340
+  against wallet H= 60m  49.5% (45.5%) n=600       halves 52.5% (45.2%) n=183 | 48.2% (43.4%) n=417  thirds 53.0% (44.6%) n=134 | 49.2% (40.6%) n=126 | 48.2% (43.0%) n=340
+  with wallet    H=120m  51.5% (47.5%) n=600       halves 46.4% (39.4%) n=183 | 53.7% (48.9%) n=417  thirds 47.8% (39.5%) n=134 | 46.0% (37.6%) n=126 | 55.0% (49.7%) n=340
+  against wallet H=120m  48.5% (44.5%) n=600       halves 53.6% (46.3%) n=183 | 46.3% (41.6%) n=417  thirds 52.2% (43.8%) n=134 | 54.0% (45.3%) n=126 | 45.0% (39.8%) n=340
+  triggered by: 0/3 127 · 1/3 321 · 0/4 20 · 1/4 55 · 5+ band 80
+  alerts per day, all history 1236 days: median 0/day · mean 0.49 · busiest 8 (2026-03-23) · days with any 376
+  alerts per day, last 90 days 91 days: median 1/day · mean 0.87 · busiest 5 (2026-12-12) · days with any 51
+
+── after the alert · live default (0–1 of 3–4, or 1/4–1/3 of 5+) · 120m · 2h ──
+  followed 524 (BTC had run ≥ 0.1% against the trader)
+  faded (gave back 1/3 of the run)     500 of 524 (95.4%)
+  returned to the start price          290 of 524 (55.3%)
+  returned, once a fade was called     280 of 500 (56.0%)
+  new extreme after the fade call      270 of 500 (54.0%)
+  further move against you, entering at the alert: median 0.26% · 1 in 4 ≥ 0.57% · 1 in 10 ≥ 1.17% · worst 6.24%
+  further move against you, entering at the fade:  median 0.21% · 1 in 4 ≥ 0.50% · 1 in 10 ≥ 1.14% · worst 3.66%
+  bet the trader's side at the fade, H= 30m  50.0% (45.6%) n=500  halves 47.7% (40.0%) n=155 | 51.0% (45.8%) n=345
+  bet the trader's side at the fade, H= 60m  53.0% (48.6%) n=498  halves 47.1% (39.4%) n=155 | 55.7% (50.4%) n=343
+  bet the trader's side at the fade, H=120m  52.6% (48.2%) n=498  halves 48.4% (40.7%) n=155 | 54.5% (49.2%) n=343
+
+── exactly 0/3 · 120m · 130 events (UP 71 · DOWN 59) ──
+  with wallet    H= 15m  51.9% (43.4%) n=129       halves 43.8% (28.2%) n=32 | 54.6% (44.7%) n=97  thirds 39.1% (22.2%) n=23 | 45.8% (27.9%) n=24 | 57.3% (46.5%) n=82
+  against wallet H= 15m  48.1% (39.6%) n=129       halves 56.3% (39.3%) n=32 | 45.4% (35.8%) n=97  thirds 60.9% (40.8%) n=23 | 54.2% (35.1%) n=24 | 42.7% (32.5%) n=82
+  with wallet    H= 30m  49.6% (41.1%) n=129       halves 46.9% (30.9%) n=32 | 50.5% (40.7%) n=97  thirds 47.8% (29.2%) n=23 | 54.2% (35.1%) n=24 | 48.8% (38.3%) n=82
+  against wallet H= 30m  50.4% (41.9%) n=129       halves 53.1% (36.4%) n=32 | 49.5% (39.7%) n=97  thirds 52.2% (33.0%) n=23 | 45.8% (27.9%) n=24 | 51.2% (40.6%) n=82
+  with wallet    H= 60m  48.4% (40.0%) n=128       halves 43.8% (28.2%) n=32 | 50.0% (40.2%) n=96  thirds 39.1% (22.2%) n=23 | 54.2% (35.1%) n=24 | 49.4% (38.8%) n=81
+  against wallet H= 60m  51.6% (43.0%) n=128       halves 56.3% (39.3%) n=32 | 50.0% (40.2%) n=96  thirds 60.9% (40.8%) n=23 | 45.8% (27.9%) n=24 | 50.6% (40.0%) n=81
+  with wallet    H=120m  51.6% (43.0%) n=128       halves 56.3% (39.3%) n=32 | 50.0% (40.2%) n=96  thirds 60.9% (40.8%) n=23 | 45.8% (27.9%) n=24 | 50.6% (40.0%) n=81
+  against wallet H=120m  48.4% (40.0%) n=128       halves 43.8% (28.2%) n=32 | 50.0% (40.2%) n=96  thirds 39.1% (22.2%) n=23 | 54.2% (35.1%) n=24 | 49.4% (38.8%) n=81
+  alerts per day, all history 1236 days: median 0/day · mean 0.11 · busiest 3 (2026-12-24) · days with any 115
+  alerts per day, last 90 days 91 days: median 0/day · mean 0.22 · busiest 3 (2026-12-24) · days with any 17
+
+── after the alert · exactly 0/3 · 120m · 2h ──
+  followed 120 (BTC had run ≥ 0.1% against the trader)
+  faded (gave back 1/3 of the run)     117 of 120 (97.5%)
+  returned to the start price          62 of 120 (51.7%)
+  returned, once a fade was called     60 of 117 (51.3%)
+  new extreme after the fade call      71 of 117 (60.7%)
+  further move against you, entering at the alert: median 0.33% · 1 in 4 ≥ 0.60% · 1 in 10 ≥ 1.44% · worst 2.89%
+  further move against you, entering at the fade:  median 0.27% · 1 in 4 ≥ 0.54% · 1 in 10 ≥ 1.34% · worst 2.99%
+  bet the trader's side at the fade, H= 30m  50.4% (41.5%) n=117  halves 50.0% (33.2%) n=30 | 50.6% (40.3%) n=87
+  bet the trader's side at the fade, H= 60m  51.3% (42.3%) n=115  halves 43.3% (27.4%) n=30 | 54.1% (43.6%) n=85
+  bet the trader's side at the fade, H=120m  47.8% (38.9%) n=115  halves 53.3% (36.1%) n=30 | 45.9% (35.7%) n=85
+
+── exactly 1/3 · 120m · 327 events (UP 168 · DOWN 159) ──
+  with wallet    H= 15m  54.3% (48.9%) n=326       halves 58.4% (48.7%) n=101 | 52.4% (45.9%) n=225  thirds 60.6% (48.9%) n=71 | 56.3% (44.8%) n=71 | 51.1% (43.9%) n=184
+  against wallet H= 15m  45.7% (40.4%) n=326       halves 41.6% (32.5%) n=101 | 47.6% (41.1%) n=225  thirds 39.4% (28.9%) n=71 | 43.7% (32.7%) n=71 | 48.9% (41.8%) n=184
+  with wallet    H= 30m  52.8% (47.3%) n=326       halves 50.5% (40.9%) n=101 | 53.8% (47.3%) n=225  thirds 50.7% (39.3%) n=71 | 53.5% (42.0%) n=71 | 53.3% (46.1%) n=184
+  against wallet H= 30m  47.2% (41.9%) n=326       halves 49.5% (40.0%) n=101 | 46.2% (39.8%) n=225  thirds 49.3% (38.0%) n=71 | 46.5% (35.4%) n=71 | 46.7% (39.7%) n=184
+  with wallet    H= 60m  50.6% (45.2%) n=326       halves 46.5% (37.1%) n=101 | 52.4% (45.9%) n=225  thirds 46.5% (35.4%) n=71 | 54.9% (43.4%) n=71 | 50.5% (43.4%) n=184
+  against wallet H= 60m  49.1% (43.7%) n=326       halves 53.5% (43.8%) n=101 | 47.1% (40.7%) n=225  thirds 53.5% (42.0%) n=71 | 45.1% (34.0%) n=71 | 48.9% (41.8%) n=184
+  with wallet    H=120m  52.8% (47.3%) n=326       halves 47.5% (38.1%) n=101 | 55.1% (48.6%) n=225  thirds 50.7% (39.3%) n=71 | 47.9% (36.7%) n=71 | 55.4% (48.2%) n=184
+  against wallet H=120m  47.2% (41.9%) n=326       halves 52.5% (42.8%) n=101 | 44.9% (38.5%) n=225  thirds 49.3% (38.0%) n=71 | 52.1% (40.7%) n=71 | 44.6% (37.6%) n=184
+  alerts per day, all history 1236 days: median 0/day · mean 0.26 · busiest 4 (2024-06-21) · days with any 252
+  alerts per day, last 90 days 91 days: median 0/day · mean 0.49 · busiest 3 (2026-12-12) · days with any 35
+
+── after the alert · exactly 1/3 · 120m · 2h ──
+  followed 273 (BTC had run ≥ 0.1% against the trader)
+  faded (gave back 1/3 of the run)     263 of 273 (96.3%)
+  returned to the start price          156 of 273 (57.1%)
+  returned, once a fade was called     151 of 263 (57.4%)
+  new extreme after the fade call      137 of 263 (52.1%)
+  further move against you, entering at the alert: median 0.24% · 1 in 4 ≥ 0.55% · 1 in 10 ≥ 0.98% · worst 4.85%
+  further move against you, entering at the fade:  median 0.19% · 1 in 4 ≥ 0.46% · 1 in 10 ≥ 0.92% · worst 3.66%
+  bet the trader's side at the fade, H= 30m  47.9% (41.9%) n=263  halves 41.7% (31.7%) n=84 | 50.8% (43.6%) n=179
+  bet the trader's side at the fade, H= 60m  52.1% (46.1%) n=263  halves 46.4% (36.2%) n=84 | 54.7% (47.4%) n=179
+  bet the trader's side at the fade, H=120m  53.2% (47.2%) n=263  halves 47.6% (37.3%) n=84 | 55.9% (48.5%) n=179
+
+── exactly 0/4 · 120m · 69 events (UP 34 · DOWN 35) ──
+  with wallet    H= 15m  52.2% (40.6%) n=69        halves 51.7% (34.4%) n=29 | 52.5% (37.5%) n=40  thirds 57.1% (36.5%) n=21 | 40.0% (19.8%) n=15 | 54.5% (38.0%) n=33
+  against wallet H= 15m  46.4% (35.1%) n=69        halves 44.8% (28.4%) n=29 | 47.5% (32.9%) n=40  thirds 42.9% (24.5%) n=21 | 53.3% (30.1%) n=15 | 45.5% (29.8%) n=33
+  with wallet    H= 30m  44.9% (33.8%) n=69        halves 41.4% (25.5%) n=29 | 47.5% (32.9%) n=40  thirds 38.1% (20.8%) n=21 | 46.7% (24.8%) n=15 | 48.5% (32.5%) n=33
+  against wallet H= 30m  55.1% (43.4%) n=69        halves 58.6% (40.7%) n=29 | 52.5% (37.5%) n=40  thirds 61.9% (40.9%) n=21 | 53.3% (30.1%) n=15 | 51.5% (35.2%) n=33
+  with wallet    H= 60m  52.9% (41.2%) n=68        halves 55.2% (37.5%) n=29 | 51.3% (36.2%) n=39  thirds 57.1% (36.5%) n=21 | 40.0% (19.8%) n=15 | 56.3% (39.3%) n=32
+  against wallet H= 60m  47.1% (35.7%) n=68        halves 44.8% (28.4%) n=29 | 48.7% (33.9%) n=39  thirds 42.9% (24.5%) n=21 | 60.0% (35.7%) n=15 | 43.8% (28.2%) n=32
+  with wallet    H=120m  52.9% (41.2%) n=68        halves 48.3% (31.4%) n=29 | 56.4% (41.0%) n=39  thirds 57.1% (36.5%) n=21 | 26.7% (10.9%) n=15 | 62.5% (45.3%) n=32
+  against wallet H=120m  47.1% (35.7%) n=68        halves 51.7% (34.4%) n=29 | 43.6% (29.3%) n=39  thirds 42.9% (24.5%) n=21 | 73.3% (48.0%) n=15 | 37.5% (22.9%) n=32
+  alerts per day, all history 1236 days: median 0/day · mean 0.06 · busiest 2 (2024-03-13) · days with any 65
+  alerts per day, last 90 days 91 days: median 0/day · mean 0.10 · busiest 2 (2026-12-24) · days with any 8
+
+── after the alert · exactly 0/4 · 120m · 2h ──
+  followed 66 (BTC had run ≥ 0.1% against the trader)
+  faded (gave back 1/3 of the run)     65 of 66 (98.5%)
+  returned to the start price          32 of 66 (48.5%)
+  returned, once a fade was called     32 of 65 (49.2%)
+  new extreme after the fade call      31 of 65 (47.7%)
+  further move against you, entering at the alert: median 0.34% · 1 in 4 ≥ 0.74% · 1 in 10 ≥ 1.31% · worst 2.89%
+  further move against you, entering at the fade:  median 0.22% · 1 in 4 ≥ 0.55% · 1 in 10 ≥ 1.38% · worst 2.99%
+  bet the trader's side at the fade, H= 30m  41.5% (30.4%) n=65  halves 37.0% (21.5%) n=27 | 44.7% (30.1%) n=38
+  bet the trader's side at the fade, H= 60m  48.4% (36.6%) n=64  halves 51.9% (34.0%) n=27 | 45.9% (31.0%) n=37
+  bet the trader's side at the fade, H=120m  46.9% (35.2%) n=64  halves 48.1% (30.7%) n=27 | 45.9% (31.0%) n=37
+
+── exactly 1/4 · 120m · 205 events (UP 115 · DOWN 90) ──
+  with wallet    H= 15m  55.6% (48.8%) n=205       halves 51.6% (39.6%) n=64 | 57.4% (49.2%) n=141  thirds 51.2% (36.8%) n=43 | 54.7% (41.5%) n=53 | 57.8% (48.4%) n=109
+  against wallet H= 15m  44.4% (37.8%) n=205       halves 48.4% (36.6%) n=64 | 42.6% (34.7%) n=141  thirds 48.8% (34.6%) n=43 | 45.3% (32.7%) n=53 | 42.2% (33.4%) n=109
+  with wallet    H= 30m  57.1% (50.2%) n=205       halves 51.6% (39.6%) n=64 | 59.6% (51.3%) n=141  thirds 46.5% (32.5%) n=43 | 56.6% (43.3%) n=53 | 61.5% (52.1%) n=109
+  against wallet H= 30m  42.9% (36.3%) n=205       halves 48.4% (36.6%) n=64 | 40.4% (32.7%) n=141  thirds 53.5% (38.9%) n=43 | 43.4% (31.0%) n=53 | 38.5% (29.9%) n=109
+  with wallet    H= 60m  59.5% (52.7%) n=205       halves 57.8% (45.6%) n=64 | 60.3% (52.0%) n=141  thirds 62.8% (47.9%) n=43 | 54.7% (41.5%) n=53 | 60.6% (51.2%) n=109
+  against wallet H= 60m  40.0% (33.5%) n=205       halves 42.2% (30.9%) n=64 | 39.0% (31.3%) n=141  thirds 37.2% (24.4%) n=43 | 45.3% (32.7%) n=53 | 38.5% (29.9%) n=109
+  with wallet    H=120m  54.6% (47.8%) n=205       halves 42.2% (30.9%) n=64 | 60.3% (52.0%) n=141  thirds 37.2% (24.4%) n=43 | 54.7% (41.5%) n=53 | 61.5% (52.1%) n=109
+  against wallet H=120m  45.4% (38.7%) n=205       halves 57.8% (45.6%) n=64 | 39.7% (32.0%) n=141  thirds 62.8% (47.9%) n=43 | 45.3% (32.7%) n=53 | 38.5% (29.9%) n=109
+  alerts per day, all history 1236 days: median 0/day · mean 0.17 · busiest 4 (2025-09-21) · days with any 172
+  alerts per day, last 90 days 91 days: median 0/day · mean 0.24 · busiest 2 (2026-11-02) · days with any 20
+
+── after the alert · exactly 1/4 · 120m · 2h ──
+  followed 180 (BTC had run ≥ 0.1% against the trader)
+  faded (gave back 1/3 of the run)     175 of 180 (97.2%)
+  returned to the start price          97 of 180 (53.9%)
+  returned, once a fade was called     96 of 175 (54.9%)
+  new extreme after the fade call      81 of 175 (46.3%)
+  further move against you, entering at the alert: median 0.24% · 1 in 4 ≥ 0.58% · 1 in 10 ≥ 1.12% · worst 4.23%
+  further move against you, entering at the fade:  median 0.21% · 1 in 4 ≥ 0.50% · 1 in 10 ≥ 1.15% · worst 3.78%
+  bet the trader's side at the fade, H= 30m  52.6% (45.2%) n=175  halves 47.4% (35.0%) n=57 | 55.1% (46.1%) n=118
+  bet the trader's side at the fade, H= 60m  56.0% (48.6%) n=175  halves 50.9% (38.3%) n=57 | 58.5% (49.5%) n=118
+  bet the trader's side at the fade, H=120m  53.7% (46.3%) n=175  halves 43.9% (31.8%) n=57 | 58.5% (49.5%) n=118
+
+── old 5+ band 1/4–1/3 · 120m · 163 events (UP 87 · DOWN 76) ──
+  with wallet    H= 15m  46.6% (39.1%) n=163       halves 34.3% (20.8%) n=35 | 50.0% (41.5%) n=128  thirds 35.7% (20.7%) n=28 | 44.8% (28.4%) n=29 | 50.0% (40.6%) n=106
+  against wallet H= 15m  53.4% (45.7%) n=163       halves 65.7% (49.2%) n=35 | 50.0% (41.5%) n=128  thirds 64.3% (45.8%) n=28 | 55.2% (37.5%) n=29 | 50.0% (40.6%) n=106
+  with wallet    H= 30m  44.8% (37.4%) n=163       halves 40.0% (25.6%) n=35 | 46.1% (37.7%) n=128  thirds 39.3% (23.6%) n=28 | 41.4% (25.5%) n=29 | 47.2% (37.9%) n=106
+  against wallet H= 30m  55.2% (47.5%) n=163       halves 60.0% (43.6%) n=35 | 53.9% (45.3%) n=128  thirds 60.7% (42.4%) n=28 | 58.6% (40.7%) n=29 | 52.8% (43.4%) n=106
+  with wallet    H= 60m  42.9% (35.6%) n=163       halves 34.3% (20.8%) n=35 | 45.3% (37.0%) n=128  thirds 32.1% (17.9%) n=28 | 41.4% (25.5%) n=29 | 46.2% (37.0%) n=106
+  against wallet H= 60m  57.1% (49.4%) n=163       halves 65.7% (49.2%) n=35 | 54.7% (46.1%) n=128  thirds 67.9% (49.3%) n=28 | 58.6% (40.7%) n=29 | 53.8% (44.3%) n=106
+  with wallet    H=120m  49.1% (41.5%) n=163       halves 28.6% (16.3%) n=35 | 54.7% (46.1%) n=128  thirds 32.1% (17.9%) n=28 | 34.5% (19.9%) n=29 | 57.5% (48.0%) n=106
+  against wallet H=120m  50.9% (43.3%) n=163       halves 71.4% (54.9%) n=35 | 45.3% (37.0%) n=128  thirds 67.9% (49.3%) n=28 | 65.5% (47.3%) n=29 | 42.5% (33.5%) n=106
+  alerts per day, all history 1236 days: median 0/day · mean 0.13 · busiest 5 (2026-04-02) · days with any 124
+  alerts per day, last 90 days 91 days: median 0/day · mean 0.25 · busiest 3 (2026-10-07) · days with any 18
+
+── after the alert · old 5+ band 1/4–1/3 · 120m · 2h ──
+  followed 142 (BTC had run ≥ 0.1% against the trader)
+  faded (gave back 1/3 of the run)     129 of 142 (90.8%)
+  returned to the start price          72 of 142 (50.7%)
+  returned, once a fade was called     69 of 129 (53.5%)
+  new extreme after the fade call      67 of 129 (51.9%)
+  further move against you, entering at the alert: median 0.30% · 1 in 4 ≥ 0.58% · 1 in 10 ≥ 1.22% · worst 6.24%
+  further move against you, entering at the fade:  median 0.24% · 1 in 4 ≥ 0.58% · 1 in 10 ≥ 1.16% · worst 4.33%
+  bet the trader's side at the fade, H= 30m  56.6% (48.0%) n=129  halves 57.7% (38.9%) n=26 | 56.3% (46.7%) n=103
+  bet the trader's side at the fade, H= 60m  48.8% (40.4%) n=129  halves 38.5% (22.4%) n=26 | 51.5% (41.9%) n=103
+  bet the trader's side at the fade, H=120m  56.6% (48.0%) n=129  halves 38.5% (22.4%) n=26 | 61.2% (51.5%) n=103
+
+── no-event control · 2000 random 5m closes ≥ 120m from any event above (120m) ──
+  bet UP   H= 15m  50.0% (47.8%) n=2000      halves 49.8% (46.8%) n=1048 | 50.1% (46.9%) n=952  thirds 51.0% (47.2%) n=679 | 49.3% (45.7%) n=726 | 49.6% (45.6%) n=595
+  bet DOWN H= 15m  50.0% (47.8%) n=2000      halves 50.0% (47.0%) n=1048 | 49.9% (46.7%) n=952  thirds 48.9% (45.2%) n=679 | 50.6% (46.9%) n=726 | 50.4% (46.4%) n=595
+  bet UP   H= 30m  49.6% (47.4%) n=2000      halves 48.3% (45.3%) n=1048 | 51.1% (47.9%) n=952  thirds 47.7% (44.0%) n=679 | 51.1% (47.5%) n=726 | 49.9% (45.9%) n=595
+  bet DOWN H= 30m  50.4% (48.2%) n=2000      halves 51.7% (48.7%) n=1048 | 48.9% (45.8%) n=952  thirds 52.3% (48.5%) n=679 | 48.9% (45.3%) n=726 | 50.1% (46.1%) n=595
+  bet UP   H= 60m  52.1% (50.0%) n=2000      halves 50.2% (47.2%) n=1048 | 54.3% (51.1%) n=952  thirds 50.4% (46.6%) n=679 | 52.2% (48.6%) n=726 | 54.1% (50.1%) n=595
+  bet DOWN H= 60m  47.8% (45.6%) n=2000      halves 49.7% (46.7%) n=1048 | 45.6% (42.4%) n=952  thirds 49.5% (45.7%) n=679 | 47.8% (44.2%) n=726 | 45.7% (41.8%) n=595
+  bet UP   H=120m  50.4% (48.2%) n=2000      halves 49.7% (46.7%) n=1048 | 51.2% (48.0%) n=952  thirds 50.5% (46.8%) n=679 | 49.0% (45.4%) n=726 | 51.9% (47.9%) n=595
+  bet DOWN H=120m  49.6% (47.4%) n=2000      halves 50.3% (47.3%) n=1048 | 48.8% (45.7%) n=952  thirds 49.5% (45.7%) n=679 | 51.0% (47.3%) n=726 | 48.1% (44.1%) n=595
+
+
+═════════════════════════════════════ ETH · full output ═════════════════════════════════════
+═══════ One wallet spamming a side, short runs (live rule, 0/3 1/3 0/4 1/4 alone, old 5+ band) · ETH · Speed Markets, Arbitrum ═══════
+18073 USDC/USDT bets · 2023-08-08 → 2026-12-24 · contract's own results · prices FEED_SOURCE=okx
+≥ 80% of the wallet's settled short bets (expiry ≤ 15m) on one side · entry = 5m close at/after the event · flat loses · breakeven 52.6%
+win rate (Wilson 95% floor) n · halves and thirds are equal calendar slices, oldest first
+
+── live default (0–1 of 3–4, or 1/4–1/3 of 5+) · 60m · 566 events (UP 340 · DOWN 226) ──
+  with wallet    H= 15m  55.0% (50.9%) n=565       halves 54.3% (47.1%) n=186 | 55.4% (50.4%) n=379  thirds 55.0% (46.7%) n=140 | 54.2% (46.3%) n=153 | 55.5% (49.6%) n=272
+  against wallet H= 15m  45.0% (40.9%) n=565       halves 45.7% (38.7%) n=186 | 44.6% (39.7%) n=379  thirds 45.0% (37.0%) n=140 | 45.8% (38.1%) n=153 | 44.5% (38.7%) n=272
+  with wallet    H= 30m  53.8% (49.7%) n=565       halves 54.3% (47.1%) n=186 | 53.6% (48.5%) n=379  thirds 53.6% (45.3%) n=140 | 52.3% (44.4%) n=153 | 54.8% (48.8%) n=272
+  against wallet H= 30m  46.2% (42.1%) n=565       halves 45.7% (38.7%) n=186 | 46.4% (41.5%) n=379  thirds 46.4% (38.4%) n=140 | 47.7% (40.0%) n=153 | 45.2% (39.4%) n=272
+  with wallet    H= 60m  54.2% (50.0%) n=565       halves 51.1% (43.9%) n=186 | 55.7% (50.6%) n=379  thirds 50.0% (41.8%) n=140 | 55.6% (47.6%) n=153 | 55.5% (49.6%) n=272
+  against wallet H= 60m  45.8% (41.8%) n=565       halves 48.9% (41.8%) n=186 | 44.3% (39.4%) n=379  thirds 50.0% (41.8%) n=140 | 44.4% (36.8%) n=153 | 44.5% (38.7%) n=272
+  with wallet    H=120m  55.9% (51.7%) n=564       halves 49.5% (42.4%) n=186 | 59.0% (54.0%) n=378  thirds 51.4% (43.2%) n=140 | 55.6% (47.6%) n=153 | 58.3% (52.4%) n=271
+  against wallet H=120m  44.1% (40.1%) n=564       halves 50.5% (43.4%) n=186 | 41.0% (36.2%) n=378  thirds 48.6% (40.4%) n=140 | 44.4% (36.8%) n=153 | 41.7% (36.0%) n=271
+  triggered by: 0/3 149 · 1/3 272 · 0/4 17 · 1/4 41 · 5+ band 87
+  alerts per day, all history 1235 days: median 0/day · mean 0.46 · busiest 10 (2026-04-08) · days with any 297
+  alerts per day, last 90 days 91 days: median 0/day · mean 0.37 · busiest 4 (2026-12-24) · days with any 21
+
+── after the alert · live default (0–1 of 3–4, or 1/4–1/3 of 5+) · 60m · 2h ──
+  followed 479 (ETH had run ≥ 0.1% against the trader)
+  faded (gave back 1/3 of the run)     456 of 479 (95.2%)
+  returned to the start price          299 of 479 (62.4%)
+  returned, once a fade was called     283 of 456 (62.1%)
+  new extreme after the fade call      229 of 456 (50.2%)
+  further move against you, entering at the alert: median 0.30% · 1 in 4 ≥ 0.71% · 1 in 10 ≥ 1.42% · worst 7.29%
+  further move against you, entering at the fade:  median 0.24% · 1 in 4 ≥ 0.58% · 1 in 10 ≥ 1.37% · worst 5.03%
+  bet the trader's side at the fade, H= 30m  52.2% (47.6%) n=456  halves 51.0% (43.0%) n=147 | 52.8% (47.2%) n=309
+  bet the trader's side at the fade, H= 60m  50.7% (46.1%) n=456  halves 49.0% (41.0%) n=147 | 51.5% (45.9%) n=309
+  bet the trader's side at the fade, H=120m  53.0% (48.4%) n=455  halves 49.7% (41.7%) n=147 | 54.5% (49.0%) n=308
+
+── exactly 0/3 · 60m · 159 events (UP 97 · DOWN 62) ──
+  with wallet    H= 15m  50.9% (43.2%) n=159       halves 53.8% (40.5%) n=52 | 49.5% (40.2%) n=107  thirds 61.1% (44.9%) n=36 | 45.2% (31.2%) n=42 | 49.4% (38.8%) n=81
+  against wallet H= 15m  49.1% (41.4%) n=159       halves 46.2% (33.3%) n=52 | 50.5% (41.1%) n=107  thirds 38.9% (24.8%) n=36 | 54.8% (39.9%) n=42 | 50.6% (40.0%) n=81
+  with wallet    H= 30m  51.6% (43.9%) n=159       halves 53.8% (40.5%) n=52 | 50.5% (41.1%) n=107  thirds 55.6% (39.6%) n=36 | 42.9% (29.1%) n=42 | 54.3% (43.5%) n=81
+  against wallet H= 30m  48.4% (40.8%) n=159       halves 46.2% (33.3%) n=52 | 49.5% (40.2%) n=107  thirds 44.4% (29.5%) n=36 | 57.1% (42.2%) n=42 | 45.7% (35.3%) n=81
+  with wallet    H= 60m  49.1% (41.4%) n=159       halves 50.0% (36.9%) n=52 | 48.6% (39.3%) n=107  thirds 52.8% (37.0%) n=36 | 42.9% (29.1%) n=42 | 50.6% (40.0%) n=81
+  against wallet H= 60m  50.9% (43.2%) n=159       halves 50.0% (36.9%) n=52 | 51.4% (42.0%) n=107  thirds 47.2% (32.0%) n=36 | 57.1% (42.2%) n=42 | 49.4% (38.8%) n=81
+  with wallet    H=120m  51.9% (44.2%) n=158       halves 57.7% (44.2%) n=52 | 49.1% (39.7%) n=106  thirds 63.9% (47.6%) n=36 | 40.5% (27.0%) n=42 | 52.5% (41.7%) n=80
+  against wallet H=120m  48.1% (40.4%) n=158       halves 42.3% (29.9%) n=52 | 50.9% (41.6%) n=106  thirds 36.1% (22.5%) n=36 | 59.5% (44.5%) n=42 | 47.5% (36.9%) n=80
+  alerts per day, all history 1235 days: median 0/day · mean 0.13 · busiest 4 (2026-04-06) · days with any 127
+  alerts per day, last 90 days 91 days: median 0/day · mean 0.10 · busiest 2 (2026-12-06) · days with any 8
+
+── after the alert · exactly 0/3 · 60m · 2h ──
+  followed 150 (ETH had run ≥ 0.1% against the trader)
+  faded (gave back 1/3 of the run)     142 of 150 (94.7%)
+  returned to the start price          86 of 150 (57.3%)
+  returned, once a fade was called     82 of 142 (57.7%)
+  new extreme after the fade call      79 of 142 (55.6%)
+  further move against you, entering at the alert: median 0.33% · 1 in 4 ≥ 0.82% · 1 in 10 ≥ 1.75% · worst 7.29%
+  further move against you, entering at the fade:  median 0.31% · 1 in 4 ≥ 0.73% · 1 in 10 ≥ 1.58% · worst 4.32%
+  bet the trader's side at the fade, H= 30m  52.1% (43.9%) n=142  halves 55.6% (41.2%) n=45 | 50.5% (40.7%) n=97
+  bet the trader's side at the fade, H= 60m  49.3% (41.2%) n=142  halves 42.2% (29.0%) n=45 | 52.6% (42.7%) n=97
+  bet the trader's side at the fade, H=120m  48.2% (40.1%) n=141  halves 53.3% (39.1%) n=45 | 45.8% (36.2%) n=96
+
+── exactly 1/3 · 60m · 279 events (UP 157 · DOWN 122) ──
+  with wallet    H= 15m  55.9% (50.0%) n=279       halves 55.4% (45.7%) n=101 | 56.2% (48.8%) n=178  thirds 56.2% (44.8%) n=73 | 54.5% (43.5%) n=77 | 56.6% (48.0%) n=129
+  against wallet H= 15m  44.1% (38.4%) n=279       halves 44.6% (35.2%) n=101 | 43.8% (36.7%) n=178  thirds 43.8% (33.0%) n=73 | 45.5% (34.8%) n=77 | 43.4% (35.2%) n=129
+  with wallet    H= 30m  54.5% (48.6%) n=279       halves 55.4% (45.7%) n=101 | 53.9% (46.6%) n=178  thirds 56.2% (44.8%) n=73 | 54.5% (43.5%) n=77 | 53.5% (44.9%) n=129
+  against wallet H= 30m  45.5% (39.8%) n=279       halves 44.6% (35.2%) n=101 | 46.1% (38.9%) n=178  thirds 43.8% (33.0%) n=73 | 45.5% (34.8%) n=77 | 46.5% (38.1%) n=129
+  with wallet    H= 60m  55.6% (49.7%) n=279       halves 54.5% (44.8%) n=101 | 56.2% (48.8%) n=178  thirds 52.1% (40.8%) n=73 | 62.3% (51.2%) n=77 | 53.5% (44.9%) n=129
+  against wallet H= 60m  44.4% (38.7%) n=279       halves 45.5% (36.2%) n=101 | 43.8% (36.7%) n=178  thirds 47.9% (36.9%) n=73 | 37.7% (27.7%) n=77 | 46.5% (38.1%) n=129
+  with wallet    H=120m  56.3% (50.4%) n=279       halves 50.5% (40.9%) n=101 | 59.6% (52.2%) n=178  thirds 52.1% (40.8%) n=73 | 57.1% (46.0%) n=77 | 58.1% (49.5%) n=129
+  against wallet H=120m  43.7% (38.0%) n=279       halves 49.5% (40.0%) n=101 | 40.4% (33.5%) n=178  thirds 47.9% (36.9%) n=73 | 42.9% (32.4%) n=77 | 41.9% (33.7%) n=129
+  alerts per day, all history 1235 days: median 0/day · mean 0.23 · busiest 4 (2026-03-23) · days with any 200
+  alerts per day, last 90 days 91 days: median 0/day · mean 0.21 · busiest 3 (2026-12-24) · days with any 13
+
+── after the alert · exactly 1/3 · 60m · 2h ──
+  followed 220 (ETH had run ≥ 0.1% against the trader)
+  faded (gave back 1/3 of the run)     207 of 220 (94.1%)
+  returned to the start price          151 of 220 (68.6%)
+  returned, once a fade was called     141 of 207 (68.1%)
+  new extreme after the fade call      98 of 207 (47.3%)
+  further move against you, entering at the alert: median 0.24% · 1 in 4 ≥ 0.62% · 1 in 10 ≥ 1.28% · worst 5.67%
+  further move against you, entering at the fade:  median 0.23% · 1 in 4 ≥ 0.51% · 1 in 10 ≥ 1.15% · worst 5.03%
+  bet the trader's side at the fade, H= 30m  54.1% (47.3%) n=207  halves 52.1% (40.7%) n=71 | 55.1% (46.8%) n=136
+  bet the trader's side at the fade, H= 60m  52.7% (45.9%) n=207  halves 56.3% (44.8%) n=71 | 50.7% (42.4%) n=136
+  bet the trader's side at the fade, H=120m  55.1% (48.3%) n=207  halves 53.5% (42.0%) n=71 | 55.9% (47.5%) n=136
+
+── exactly 0/4 · 60m · 72 events (UP 40 · DOWN 32) ──
+  with wallet    H= 15m  54.2% (42.7%) n=72        halves 52.4% (32.4%) n=21 | 54.9% (41.4%) n=51  thirds 58.8% (36.0%) n=17 | 45.5% (21.3%) n=11 | 54.5% (40.1%) n=44
+  against wallet H= 15m  45.8% (34.8%) n=72        halves 47.6% (28.3%) n=21 | 45.1% (32.3%) n=51  thirds 41.2% (21.6%) n=17 | 54.5% (28.0%) n=11 | 45.5% (31.7%) n=44
+  with wallet    H= 30m  58.3% (46.8%) n=72        halves 57.1% (36.5%) n=21 | 58.8% (45.2%) n=51  thirds 52.9% (31.0%) n=17 | 54.5% (28.0%) n=11 | 61.4% (46.6%) n=44
+  against wallet H= 30m  41.7% (31.0%) n=72        halves 42.9% (24.5%) n=21 | 41.2% (28.8%) n=51  thirds 47.1% (26.2%) n=17 | 45.5% (21.3%) n=11 | 38.6% (25.7%) n=44
+  with wallet    H= 60m  56.9% (45.4%) n=72        halves 38.1% (20.8%) n=21 | 64.7% (51.0%) n=51  thirds 47.1% (26.2%) n=17 | 45.5% (21.3%) n=11 | 63.6% (48.9%) n=44
+  against wallet H= 60m  43.1% (32.3%) n=72        halves 61.9% (40.9%) n=21 | 35.3% (23.6%) n=51  thirds 52.9% (31.0%) n=17 | 54.5% (28.0%) n=11 | 36.4% (23.8%) n=44
+  with wallet    H=120m  53.5% (42.0%) n=71        halves 38.1% (20.8%) n=21 | 60.0% (46.2%) n=50  thirds 41.2% (21.6%) n=17 | 36.4% (15.2%) n=11 | 62.8% (47.9%) n=43
+  against wallet H=120m  46.5% (35.4%) n=71        halves 61.9% (40.9%) n=21 | 40.0% (27.6%) n=50  thirds 58.8% (36.0%) n=17 | 63.6% (35.4%) n=11 | 37.2% (24.4%) n=43
+  alerts per day, all history 1235 days: median 0/day · mean 0.06 · busiest 3 (2026-03-25) · days with any 60
+  alerts per day, last 90 days 91 days: median 0/day · mean 0.01 · busiest 1 (2026-12-24) · days with any 1
+
+── after the alert · exactly 0/4 · 60m · 2h ──
+  followed 69 (ETH had run ≥ 0.1% against the trader)
+  faded (gave back 1/3 of the run)     68 of 69 (98.6%)
+  returned to the start price          38 of 69 (55.1%)
+  returned, once a fade was called     38 of 68 (55.9%)
+  new extreme after the fade call      36 of 68 (52.9%)
+  further move against you, entering at the alert: median 0.27% · 1 in 4 ≥ 0.77% · 1 in 10 ≥ 1.65% · worst 2.30%
+  further move against you, entering at the fade:  median 0.21% · 1 in 4 ≥ 0.67% · 1 in 10 ≥ 1.42% · worst 2.28%
+  bet the trader's side at the fade, H= 30m  51.5% (39.8%) n=68  halves 55.0% (34.2%) n=20 | 50.0% (36.4%) n=48
+  bet the trader's side at the fade, H= 60m  55.9% (44.1%) n=68  halves 40.0% (21.9%) n=20 | 62.5% (48.4%) n=48
+  bet the trader's side at the fade, H=120m  52.2% (40.5%) n=67  halves 40.0% (21.9%) n=20 | 57.4% (43.3%) n=47
+
+── exactly 1/4 · 60m · 161 events (UP 100 · DOWN 61) ──
+  with wallet    H= 15m  52.8% (45.1%) n=161       halves 60.3% (47.5%) n=58 | 48.5% (39.1%) n=103  thirds 54.5% (40.1%) n=44 | 56.4% (41.0%) n=39 | 50.0% (39.2%) n=78
+  against wallet H= 15m  47.2% (39.6%) n=161       halves 39.7% (28.1%) n=58 | 51.5% (41.9%) n=103  thirds 45.5% (31.7%) n=44 | 43.6% (29.3%) n=39 | 50.0% (39.2%) n=78
+  with wallet    H= 30m  48.4% (40.9%) n=161       halves 56.9% (44.1%) n=58 | 43.7% (34.5%) n=103  thirds 52.3% (37.9%) n=44 | 51.3% (36.2%) n=39 | 44.9% (34.3%) n=78
+  against wallet H= 30m  51.6% (43.9%) n=161       halves 43.1% (31.2%) n=58 | 56.3% (46.7%) n=103  thirds 47.7% (33.8%) n=44 | 48.7% (33.9%) n=39 | 55.1% (44.1%) n=78
+  with wallet    H= 60m  50.3% (42.7%) n=161       halves 53.4% (40.8%) n=58 | 48.5% (39.1%) n=103  thirds 52.3% (37.9%) n=44 | 46.2% (31.6%) n=39 | 51.3% (40.4%) n=78
+  against wallet H= 60m  49.7% (42.1%) n=161       halves 46.6% (34.3%) n=58 | 51.5% (41.9%) n=103  thirds 47.7% (33.8%) n=44 | 53.8% (38.6%) n=39 | 48.7% (37.9%) n=78
+  with wallet    H=120m  53.4% (45.7%) n=161       halves 44.8% (32.7%) n=58 | 58.3% (48.6%) n=103  thirds 43.2% (29.7%) n=44 | 53.8% (38.6%) n=39 | 59.0% (47.9%) n=78
+  against wallet H=120m  46.6% (39.0%) n=161       halves 55.2% (42.5%) n=58 | 41.7% (32.7%) n=103  thirds 56.8% (42.2%) n=44 | 46.2% (31.6%) n=39 | 41.0% (30.8%) n=78
+  alerts per day, all history 1235 days: median 0/day · mean 0.13 · busiest 4 (2026-03-23) · days with any 124
+  alerts per day, last 90 days 91 days: median 0/day · mean 0.08 · busiest 2 (2026-12-06) · days with any 6
+
+── after the alert · exactly 1/4 · 60m · 2h ──
+  followed 142 (ETH had run ≥ 0.1% against the trader)
+  faded (gave back 1/3 of the run)     140 of 142 (98.6%)
+  returned to the start price          82 of 142 (57.7%)
+  returned, once a fade was called     80 of 140 (57.1%)
+  new extreme after the fade call      68 of 140 (48.6%)
+  further move against you, entering at the alert: median 0.30% · 1 in 4 ≥ 0.75% · 1 in 10 ≥ 1.28% · worst 5.57%
+  further move against you, entering at the fade:  median 0.24% · 1 in 4 ≥ 0.67% · 1 in 10 ≥ 1.36% · worst 4.08%
+  bet the trader's side at the fade, H= 30m  52.1% (43.9%) n=140  halves 51.9% (38.7%) n=52 | 52.3% (42.0%) n=88
+  bet the trader's side at the fade, H= 60m  50.7% (42.5%) n=140  halves 53.8% (40.5%) n=52 | 48.9% (38.7%) n=88
+  bet the trader's side at the fade, H=120m  56.4% (48.2%) n=140  halves 50.0% (36.9%) n=52 | 60.2% (49.8%) n=88
+
+── old 5+ band 1/4–1/3 · 60m · 164 events (UP 106 · DOWN 58) ──
+  with wallet    H= 15m  59.8% (52.1%) n=164       halves 54.1% (38.4%) n=37 | 61.4% (52.7%) n=127  thirds 48.1% (30.7%) n=27 | 60.8% (47.1%) n=51 | 62.8% (52.2%) n=86
+  against wallet H= 15m  40.2% (33.0%) n=164       halves 45.9% (31.0%) n=37 | 38.6% (30.6%) n=127  thirds 51.9% (34.0%) n=27 | 39.2% (27.0%) n=51 | 37.2% (27.7%) n=86
+  with wallet    H= 30m  54.3% (46.6%) n=164       halves 40.5% (26.3%) n=37 | 58.3% (49.6%) n=127  thirds 29.6% (15.9%) n=27 | 60.8% (47.1%) n=51 | 58.1% (47.6%) n=86
+  against wallet H= 30m  45.7% (38.3%) n=164       halves 59.5% (43.5%) n=37 | 41.7% (33.5%) n=127  thirds 70.4% (51.5%) n=27 | 39.2% (27.0%) n=51 | 41.9% (32.0%) n=86
+  with wallet    H= 60m  58.5% (50.9%) n=164       halves 48.6% (33.4%) n=37 | 61.4% (52.7%) n=127  thirds 48.1% (30.7%) n=27 | 54.9% (41.4%) n=51 | 64.0% (53.4%) n=86
+  against wallet H= 60m  40.2% (33.0%) n=164       halves 51.4% (35.9%) n=37 | 37.0% (29.1%) n=127  thirds 51.9% (34.0%) n=27 | 45.1% (32.3%) n=51 | 33.7% (24.6%) n=86
+  with wallet    H=120m  59.8% (52.1%) n=164       halves 48.6% (33.4%) n=37 | 63.0% (54.3%) n=127  thirds 44.4% (27.6%) n=27 | 66.7% (53.0%) n=51 | 60.5% (49.9%) n=86
+  against wallet H=120m  40.2% (33.0%) n=164       halves 51.4% (35.9%) n=37 | 37.0% (29.1%) n=127  thirds 55.6% (37.3%) n=27 | 33.3% (22.0%) n=51 | 39.5% (29.9%) n=86
+  alerts per day, all history 1235 days: median 0/day · mean 0.13 · busiest 6 (2026-04-08) · days with any 104
+  alerts per day, last 90 days 91 days: median 0/day · mean 0.07 · busiest 2 (2026-10-07) · days with any 5
+
+── after the alert · old 5+ band 1/4–1/3 · 60m · 2h ──
+  followed 138 (ETH had run ≥ 0.1% against the trader)
+  faded (gave back 1/3 of the run)     134 of 138 (97.1%)
+  returned to the start price          74 of 138 (53.6%)
+  returned, once a fade was called     70 of 134 (52.2%)
+  new extreme after the fade call      68 of 134 (50.7%)
+  further move against you, entering at the alert: median 0.30% · 1 in 4 ≥ 0.66% · 1 in 10 ≥ 1.38% · worst 4.55%
+  further move against you, entering at the fade:  median 0.30% · 1 in 4 ≥ 0.61% · 1 in 10 ≥ 1.13% · worst 4.37%
+  bet the trader's side at the fade, H= 30m  49.3% (40.9%) n=134  halves 39.4% (24.7%) n=33 | 52.5% (42.8%) n=101
+  bet the trader's side at the fade, H= 60m  51.5% (43.1%) n=134  halves 54.5% (38.0%) n=33 | 50.5% (40.9%) n=101
+  bet the trader's side at the fade, H=120m  56.0% (47.5%) n=134  halves 51.5% (35.2%) n=33 | 57.4% (47.7%) n=101
+
+── no-event control · 2000 random 5m closes ≥ 60m from any event above (60m) ──
+  bet UP   H= 15m  51.0% (48.8%) n=2000      halves 51.3% (48.2%) n=1026 | 50.7% (47.6%) n=974  thirds 50.4% (46.7%) n=696 | 50.8% (46.9%) n=656 | 51.9% (48.0%) n=648
+  bet DOWN H= 15m  48.9% (46.8%) n=2000      halves 48.6% (45.6%) n=1026 | 49.3% (46.2%) n=974  thirds 49.4% (45.7%) n=696 | 49.2% (45.4%) n=656 | 48.1% (44.3%) n=648
+  bet UP   H= 30m  50.5% (48.4%) n=2000      halves 49.6% (46.6%) n=1026 | 51.5% (48.4%) n=974  thirds 49.9% (46.2%) n=696 | 49.5% (45.7%) n=656 | 52.3% (48.5%) n=648
+  bet DOWN H= 30m  49.5% (47.3%) n=2000      halves 50.4% (47.3%) n=1026 | 48.5% (45.3%) n=974  thirds 50.1% (46.4%) n=696 | 50.5% (46.6%) n=656 | 47.7% (43.9%) n=648
+  bet UP   H= 60m  51.4% (49.2%) n=2000      halves 51.9% (48.8%) n=1026 | 50.9% (47.8%) n=974  thirds 49.3% (45.6%) n=696 | 54.9% (51.1%) n=656 | 50.2% (46.3%) n=648
+  bet DOWN H= 60m  48.4% (46.2%) n=2000      halves 48.1% (45.0%) n=1026 | 48.8% (45.6%) n=974  thirds 50.6% (46.9%) n=696 | 45.0% (41.2%) n=656 | 49.5% (45.7%) n=648
+  bet UP   H=120m  50.0% (47.9%) n=2000      halves 50.7% (47.6%) n=1026 | 49.4% (46.3%) n=974  thirds 48.9% (45.2%) n=696 | 52.6% (48.8%) n=656 | 48.8% (44.9%) n=648
+  bet DOWN H=120m  50.0% (47.8%) n=2000      halves 49.3% (46.3%) n=1026 | 50.6% (47.5%) n=974  thirds 51.1% (47.4%) n=696 | 47.4% (43.6%) n=656 | 51.2% (47.4%) n=648
+
+── live default (0–1 of 3–4, or 1/4–1/3 of 5+) · 120m · 497 events (UP 282 · DOWN 215) ──
+  with wallet    H= 15m  56.3% (51.9%) n=497       halves 56.7% (49.2%) n=171 | 56.1% (50.7%) n=326  thirds 58.3% (49.4%) n=120 | 51.4% (43.2%) n=138 | 58.2% (51.8%) n=239
+  against wallet H= 15m  43.7% (39.4%) n=497       halves 43.3% (36.1%) n=171 | 43.9% (38.6%) n=326  thirds 41.7% (33.2%) n=120 | 48.6% (40.4%) n=138 | 41.8% (35.8%) n=239
+  with wallet    H= 30m  56.5% (52.1%) n=497       halves 58.5% (51.0%) n=171 | 55.5% (50.1%) n=326  thirds 60.8% (51.9%) n=120 | 52.9% (44.6%) n=138 | 56.5% (50.1%) n=239
+  against wallet H= 30m  43.5% (39.2%) n=497       halves 41.5% (34.4%) n=171 | 44.5% (39.2%) n=326  thirds 39.2% (30.9%) n=120 | 47.1% (39.0%) n=138 | 43.5% (37.4%) n=239
+  with wallet    H= 60m  55.7% (51.3%) n=497       halves 52.0% (44.6%) n=171 | 57.7% (52.2%) n=326  thirds 52.5% (43.6%) n=120 | 54.3% (46.0%) n=138 | 58.2% (51.8%) n=239
+  against wallet H= 60m  44.3% (40.0%) n=497       halves 48.0% (40.6%) n=171 | 42.3% (37.1%) n=326  thirds 47.5% (38.8%) n=120 | 45.7% (37.6%) n=138 | 41.8% (35.8%) n=239
+  with wallet    H=120m  53.4% (49.0%) n=496       halves 46.8% (39.5%) n=171 | 56.9% (51.5%) n=325  thirds 49.2% (40.4%) n=120 | 50.7% (42.5%) n=138 | 57.1% (50.8%) n=238
+  against wallet H=120m  46.6% (42.2%) n=496       halves 53.2% (45.7%) n=171 | 43.1% (37.8%) n=325  thirds 50.8% (42.0%) n=120 | 49.3% (41.1%) n=138 | 42.9% (36.7%) n=238
+  triggered by: 0/3 101 · 1/3 259 · 0/4 12 · 1/4 44 · 5+ band 81
+  alerts per day, all history 1235 days: median 0/day · mean 0.40 · busiest 6 (2026-03-23) · days with any 294
+  alerts per day, last 90 days 91 days: median 0/day · mean 0.38 · busiest 5 (2026-12-06) · days with any 21
+
+── after the alert · live default (0–1 of 3–4, or 1/4–1/3 of 5+) · 120m · 2h ──
+  followed 403 (ETH had run ≥ 0.1% against the trader)
+  faded (gave back 1/3 of the run)     383 of 403 (95.0%)
+  returned to the start price          226 of 403 (56.1%)
+  returned, once a fade was called     215 of 383 (56.1%)
+  new extreme after the fade call      186 of 383 (48.6%)
+  further move against you, entering at the alert: median 0.30% · 1 in 4 ≥ 0.72% · 1 in 10 ≥ 1.39% · worst 7.29%
+  further move against you, entering at the fade:  median 0.26% · 1 in 4 ≥ 0.63% · 1 in 10 ≥ 1.30% · worst 5.49%
+  bet the trader's side at the fade, H= 30m  56.4% (51.4%) n=383  halves 56.2% (47.6%) n=130 | 56.5% (50.4%) n=253
+  bet the trader's side at the fade, H= 60m  54.8% (49.8%) n=383  halves 53.8% (45.3%) n=130 | 55.3% (49.2%) n=253
+  bet the trader's side at the fade, H=120m  55.2% (50.2%) n=382  halves 50.8% (42.3%) n=130 | 57.5% (51.4%) n=252
+
+── exactly 0/3 · 120m · 105 events (UP 67 · DOWN 38) ──
+  with wallet    H= 15m  54.3% (44.8%) n=105       halves 58.1% (43.3%) n=43 | 51.6% (39.4%) n=62  thirds 65.5% (47.3%) n=29 | 48.5% (32.5%) n=33 | 51.2% (36.8%) n=43
+  against wallet H= 15m  45.7% (36.5%) n=105       halves 41.9% (28.4%) n=43 | 48.4% (36.4%) n=62  thirds 34.5% (19.9%) n=29 | 51.5% (35.2%) n=33 | 48.8% (34.6%) n=43
+  with wallet    H= 30m  56.2% (46.6%) n=105       halves 58.1% (43.3%) n=43 | 54.8% (42.5%) n=62  thirds 62.1% (44.0%) n=29 | 45.5% (29.8%) n=33 | 60.5% (45.6%) n=43
+  against wallet H= 30m  43.8% (34.7%) n=105       halves 41.9% (28.4%) n=43 | 45.2% (33.4%) n=62  thirds 37.9% (22.7%) n=29 | 54.5% (38.0%) n=33 | 39.5% (26.4%) n=43
+  with wallet    H= 60m  52.4% (42.9%) n=105       halves 48.8% (34.6%) n=43 | 54.8% (42.5%) n=62  thirds 48.3% (31.4%) n=29 | 48.5% (32.5%) n=33 | 58.1% (43.3%) n=43
+  against wallet H= 60m  47.6% (38.3%) n=105       halves 51.2% (36.8%) n=43 | 45.2% (33.4%) n=62  thirds 51.7% (34.4%) n=29 | 51.5% (35.2%) n=33 | 41.9% (28.4%) n=43
+  with wallet    H=120m  47.1% (37.8%) n=104       halves 48.8% (34.6%) n=43 | 45.9% (34.0%) n=61  thirds 51.7% (34.4%) n=29 | 39.4% (24.7%) n=33 | 50.0% (35.5%) n=42
+  against wallet H=120m  52.9% (43.4%) n=104       halves 51.2% (36.8%) n=43 | 54.1% (41.7%) n=61  thirds 48.3% (31.4%) n=29 | 60.6% (43.7%) n=33 | 50.0% (35.5%) n=42
+  alerts per day, all history 1235 days: median 0/day · mean 0.09 · busiest 3 (2024-03-08) · days with any 95
+  alerts per day, last 90 days 91 days: median 0/day · mean 0.05 · busiest 1 (2026-10-08) · days with any 5
+
+── after the alert · exactly 0/3 · 120m · 2h ──
+  followed 97 (ETH had run ≥ 0.1% against the trader)
+  faded (gave back 1/3 of the run)     91 of 97 (93.8%)
+  returned to the start price          53 of 97 (54.6%)
+  returned, once a fade was called     51 of 91 (56.0%)
+  new extreme after the fade call      53 of 91 (58.2%)
+  further move against you, entering at the alert: median 0.34% · 1 in 4 ≥ 0.88% · 1 in 10 ≥ 1.64% · worst 7.29%
+  further move against you, entering at the fade:  median 0.35% · 1 in 4 ≥ 0.73% · 1 in 10 ≥ 1.55% · worst 4.32%
+  bet the trader's side at the fade, H= 30m  58.2% (48.0%) n=91  halves 62.9% (46.3%) n=35 | 55.4% (42.4%) n=56
+  bet the trader's side at the fade, H= 60m  54.9% (44.7%) n=91  halves 48.6% (33.0%) n=35 | 58.9% (45.9%) n=56
+  bet the trader's side at the fade, H=120m  47.8% (37.8%) n=90  halves 48.6% (33.0%) n=35 | 47.3% (34.7%) n=55
+
+── exactly 1/3 · 120m · 261 events (UP 146 · DOWN 115) ──
+  with wallet    H= 15m  55.2% (49.1%) n=261       halves 55.4% (45.3%) n=92 | 55.0% (47.5%) n=169  thirds 56.1% (44.1%) n=66 | 50.7% (39.5%) n=73 | 57.4% (48.5%) n=122
+  against wallet H= 15m  44.8% (38.9%) n=261       halves 44.6% (34.8%) n=92 | 45.0% (37.7%) n=169  thirds 43.9% (32.6%) n=66 | 49.3% (38.2%) n=73 | 42.6% (34.2%) n=122
+  with wallet    H= 30m  56.7% (50.6%) n=261       halves 60.9% (50.7%) n=92 | 54.4% (46.9%) n=169  thirds 65.2% (53.1%) n=66 | 52.1% (40.8%) n=73 | 54.9% (46.1%) n=122
+  against wallet H= 30m  43.3% (37.4%) n=261       halves 39.1% (29.8%) n=92 | 45.6% (38.2%) n=169  thirds 34.8% (24.5%) n=66 | 47.9% (36.9%) n=73 | 45.1% (36.5%) n=122
+  with wallet    H= 60m  56.7% (50.6%) n=261       halves 52.2% (42.1%) n=92 | 59.2% (51.6%) n=169  thirds 53.0% (41.2%) n=66 | 57.5% (46.1%) n=73 | 58.2% (49.3%) n=122
+  against wallet H= 60m  43.3% (37.4%) n=261       halves 47.8% (37.9%) n=92 | 40.8% (33.7%) n=169  thirds 47.0% (35.4%) n=66 | 42.5% (31.8%) n=73 | 41.8% (33.4%) n=122
+  with wallet    H=120m  55.9% (49.9%) n=261       halves 44.6% (34.8%) n=92 | 62.1% (54.6%) n=169  thirds 47.0% (35.4%) n=66 | 54.8% (43.4%) n=73 | 61.5% (52.6%) n=122
+  against wallet H=120m  44.1% (38.2%) n=261       halves 55.4% (45.3%) n=92 | 37.9% (30.9%) n=169  thirds 53.0% (41.2%) n=66 | 45.2% (34.3%) n=73 | 38.5% (30.4%) n=122
+  alerts per day, all history 1235 days: median 0/day · mean 0.21 · busiest 3 (2024-02-15) · days with any 204
+  alerts per day, last 90 days 91 days: median 0/day · mean 0.26 · busiest 3 (2026-12-24) · days with any 18
+
+── after the alert · exactly 1/3 · 120m · 2h ──
+  followed 196 (ETH had run ≥ 0.1% against the trader)
+  faded (gave back 1/3 of the run)     185 of 196 (94.4%)
+  returned to the start price          125 of 196 (63.8%)
+  returned, once a fade was called     118 of 185 (63.8%)
+  new extreme after the fade call      84 of 185 (45.4%)
+  further move against you, entering at the alert: median 0.28% · 1 in 4 ≥ 0.66% · 1 in 10 ≥ 1.29% · worst 5.67%
+  further move against you, entering at the fade:  median 0.24% · 1 in 4 ≥ 0.57% · 1 in 10 ≥ 1.13% · worst 5.49%
+  bet the trader's side at the fade, H= 30m  56.8% (49.6%) n=185  halves 54.8% (42.5%) n=62 | 57.7% (48.9%) n=123
+  bet the trader's side at the fade, H= 60m  55.1% (47.9%) n=185  halves 53.2% (41.0%) n=62 | 56.1% (47.3%) n=123
+  bet the trader's side at the fade, H=120m  57.3% (50.1%) n=185  halves 48.4% (36.4%) n=62 | 61.8% (53.0%) n=123
+
+── exactly 0/4 · 120m · 42 events (UP 24 · DOWN 18) ──
+  with wallet    H= 15m  50.0% (35.5%) n=42        halves 55.6% (33.7%) n=18 | 45.8% (27.9%) n=24  thirds 53.8% (29.1%) n=13 | 54.5% (28.0%) n=11 | 44.4% (24.6%) n=18
+  against wallet H= 15m  50.0% (35.5%) n=42        halves 44.4% (24.6%) n=18 | 54.2% (35.1%) n=24  thirds 46.2% (23.2%) n=13 | 45.5% (21.3%) n=11 | 55.6% (33.7%) n=18
+  with wallet    H= 30m  54.8% (39.9%) n=42        halves 55.6% (33.7%) n=18 | 54.2% (35.1%) n=24  thirds 53.8% (29.1%) n=13 | 45.5% (21.3%) n=11 | 61.1% (38.6%) n=18
+  against wallet H= 30m  45.2% (31.2%) n=42        halves 44.4% (24.6%) n=18 | 45.8% (27.9%) n=24  thirds 46.2% (23.2%) n=13 | 54.5% (28.0%) n=11 | 38.9% (20.3%) n=18
+  with wallet    H= 60m  54.8% (39.9%) n=42        halves 44.4% (24.6%) n=18 | 62.5% (42.7%) n=24  thirds 53.8% (29.1%) n=13 | 45.5% (21.3%) n=11 | 61.1% (38.6%) n=18
+  against wallet H= 60m  45.2% (31.2%) n=42        halves 55.6% (33.7%) n=18 | 37.5% (21.2%) n=24  thirds 46.2% (23.2%) n=13 | 54.5% (28.0%) n=11 | 38.9% (20.3%) n=18
+  with wallet    H=120m  34.1% (21.6%) n=41        halves 33.3% (16.3%) n=18 | 34.8% (18.8%) n=23  thirds 46.2% (23.2%) n=13 | 18.2% (5.1%) n=11 | 35.3% (17.3%) n=17
+  against wallet H=120m  65.9% (50.5%) n=41        halves 66.7% (43.7%) n=18 | 65.2% (44.9%) n=23  thirds 53.8% (29.1%) n=13 | 81.8% (52.3%) n=11 | 64.7% (41.3%) n=17
+  alerts per day, all history 1235 days: median 0/day · mean 0.03 · busiest 1 (2024-01-12) · days with any 42
+  alerts per day, last 90 days 91 days: median 0/day · mean 0.02 · busiest 1 (2026-12-17) · days with any 2
+
+── after the alert · exactly 0/4 · 120m · 2h ──
+  followed 41 (ETH had run ≥ 0.1% against the trader)
+  faded (gave back 1/3 of the run)     40 of 41 (97.6%)
+  returned to the start price          20 of 41 (48.8%)
+  returned, once a fade was called     20 of 40 (50.0%)
+  new extreme after the fade call      22 of 40 (55.0%)
+  further move against you, entering at the alert: median 0.33% · 1 in 4 ≥ 1.06% · 1 in 10 ≥ 1.65% · worst 1.97%
+  further move against you, entering at the fade:  median 0.22% · 1 in 4 ≥ 0.96% · 1 in 10 ≥ 1.63% · worst 2.18%
+  bet the trader's side at the fade, H= 30m  55.0% (39.8%) n=40  halves 72.2% (49.1%) n=18 | 40.9% (23.3%) n=22
+  bet the trader's side at the fade, H= 60m  57.5% (42.2%) n=40  halves 55.6% (33.7%) n=18 | 59.1% (38.7%) n=22
+  bet the trader's side at the fade, H=120m  38.5% (24.9%) n=39  halves 33.3% (16.3%) n=18 | 42.9% (24.5%) n=21
+
+── exactly 1/4 · 120m · 152 events (UP 90 · DOWN 62) ──
+  with wallet    H= 15m  59.2% (51.3%) n=152       halves 63.0% (49.6%) n=54 | 57.1% (47.3%) n=98  thirds 58.3% (42.2%) n=36 | 59.1% (44.4%) n=44 | 59.7% (48.2%) n=72
+  against wallet H= 15m  40.8% (33.3%) n=152       halves 37.0% (25.4%) n=54 | 42.9% (33.5%) n=98  thirds 41.7% (27.1%) n=36 | 40.9% (27.7%) n=44 | 40.3% (29.7%) n=72
+  with wallet    H= 30m  52.6% (44.7%) n=152       halves 55.6% (42.4%) n=54 | 51.0% (41.3%) n=98  thirds 55.6% (39.6%) n=36 | 52.3% (37.9%) n=44 | 51.4% (40.1%) n=72
+  against wallet H= 30m  47.4% (39.6%) n=152       halves 44.4% (32.0%) n=54 | 49.0% (39.3%) n=98  thirds 44.4% (29.5%) n=36 | 47.7% (33.8%) n=44 | 48.6% (37.4%) n=72
+  with wallet    H= 60m  50.7% (42.8%) n=152       halves 59.3% (46.0%) n=54 | 45.9% (36.4%) n=98  thirds 61.1% (44.9%) n=36 | 50.0% (35.8%) n=44 | 45.8% (34.8%) n=72
+  against wallet H= 60m  49.3% (41.5%) n=152       halves 40.7% (28.7%) n=54 | 54.1% (44.2%) n=98  thirds 38.9% (24.8%) n=36 | 50.0% (35.8%) n=44 | 54.2% (42.7%) n=72
+  with wallet    H=120m  54.6% (46.7%) n=152       halves 50.0% (37.1%) n=54 | 57.1% (47.3%) n=98  thirds 52.8% (37.0%) n=36 | 54.5% (40.1%) n=44 | 55.6% (44.1%) n=72
+  against wallet H=120m  45.4% (37.7%) n=152       halves 50.0% (37.1%) n=54 | 42.9% (33.5%) n=98  thirds 47.2% (32.0%) n=36 | 45.5% (31.7%) n=44 | 44.4% (33.5%) n=72
+  alerts per day, all history 1235 days: median 0/day · mean 0.12 · busiest 3 (2025-06-12) · days with any 127
+  alerts per day, last 90 days 91 days: median 0/day · mean 0.08 · busiest 2 (2026-12-06) · days with any 6
+
+── after the alert · exactly 1/4 · 120m · 2h ──
+  followed 127 (ETH had run ≥ 0.1% against the trader)
+  faded (gave back 1/3 of the run)     121 of 127 (95.3%)
+  returned to the start price          73 of 127 (57.5%)
+  returned, once a fade was called     70 of 121 (57.9%)
+  new extreme after the fade call      54 of 121 (44.6%)
+  further move against you, entering at the alert: median 0.28% · 1 in 4 ≥ 0.72% · 1 in 10 ≥ 1.26% · worst 5.57%
+  further move against you, entering at the fade:  median 0.26% · 1 in 4 ≥ 0.65% · 1 in 10 ≥ 1.12% · worst 4.38%
+  bet the trader's side at the fade, H= 30m  57.9% (48.9%) n=121  halves 56.8% (42.2%) n=44 | 58.4% (47.3%) n=77
+  bet the trader's side at the fade, H= 60m  58.7% (49.8%) n=121  halves 61.4% (46.6%) n=44 | 57.1% (46.0%) n=77
+  bet the trader's side at the fade, H=120m  62.0% (53.1%) n=121  halves 56.8% (42.2%) n=44 | 64.9% (53.8%) n=77
+
+── old 5+ band 1/4–1/3 · 120m · 142 events (UP 81 · DOWN 61) ──
+  with wallet    H= 15m  56.3% (48.1%) n=142       halves 57.6% (40.8%) n=33 | 56.0% (46.6%) n=109  thirds 52.2% (33.0%) n=23 | 57.1% (40.9%) n=35 | 57.1% (46.5%) n=84
+  against wallet H= 15m  43.7% (35.8%) n=142       halves 42.4% (27.2%) n=33 | 44.0% (35.1%) n=109  thirds 47.8% (29.2%) n=23 | 42.9% (28.0%) n=35 | 42.9% (32.8%) n=84
+  with wallet    H= 30m  54.9% (46.7%) n=142       halves 48.5% (32.5%) n=33 | 56.9% (47.5%) n=109  thirds 39.1% (22.2%) n=23 | 62.9% (46.3%) n=35 | 56.0% (45.3%) n=84
+  against wallet H= 30m  45.1% (37.1%) n=142       halves 51.5% (35.2%) n=33 | 43.1% (34.2%) n=109  thirds 60.9% (40.8%) n=23 | 37.1% (23.2%) n=35 | 44.0% (33.9%) n=84
+  with wallet    H= 60m  58.5% (50.2%) n=142       halves 42.4% (27.2%) n=33 | 63.3% (53.9%) n=109  thirds 39.1% (22.2%) n=23 | 51.4% (35.6%) n=35 | 66.7% (56.1%) n=84
+  against wallet H= 60m  41.5% (33.8%) n=142       halves 57.6% (40.8%) n=33 | 36.7% (28.2%) n=109  thirds 60.9% (40.8%) n=23 | 48.6% (33.0%) n=35 | 33.3% (24.2%) n=84
+  with wallet    H=120m  51.4% (43.3%) n=142       halves 42.4% (27.2%) n=33 | 54.1% (44.8%) n=109  thirds 39.1% (22.2%) n=23 | 48.6% (33.0%) n=35 | 56.0% (45.3%) n=84
+  against wallet H=120m  48.6% (40.5%) n=142       halves 57.6% (40.8%) n=33 | 45.9% (36.8%) n=109  thirds 60.9% (40.8%) n=23 | 51.4% (35.6%) n=35 | 44.0% (33.9%) n=84
+  alerts per day, all history 1235 days: median 0/day · mean 0.11 · busiest 5 (2026-03-23) · days with any 103
+  alerts per day, last 90 days 91 days: median 0/day · mean 0.08 · busiest 2 (2026-10-08) · days with any 6
+
+── after the alert · old 5+ band 1/4–1/3 · 120m · 2h ──
+  followed 114 (ETH had run ≥ 0.1% against the trader)
+  faded (gave back 1/3 of the run)     110 of 114 (96.5%)
+  returned to the start price          50 of 114 (43.9%)
+  returned, once a fade was called     47 of 110 (42.7%)
+  new extreme after the fade call      49 of 110 (44.5%)
+  further move against you, entering at the alert: median 0.30% · 1 in 4 ≥ 0.75% · 1 in 10 ≥ 1.28% · worst 3.67%
+  further move against you, entering at the fade:  median 0.31% · 1 in 4 ≥ 0.70% · 1 in 10 ≥ 1.12% · worst 3.86%
+  bet the trader's side at the fade, H= 30m  53.6% (44.4%) n=110  halves 48.1% (30.7%) n=27 | 55.4% (44.7%) n=83
+  bet the trader's side at the fade, H= 60m  53.6% (44.4%) n=110  halves 51.9% (34.0%) n=27 | 54.2% (43.5%) n=83
+  bet the trader's side at the fade, H=120m  56.4% (47.0%) n=110  halves 51.9% (34.0%) n=27 | 57.8% (47.1%) n=83
+
+── no-event control · 2000 random 5m closes ≥ 120m from any event above (120m) ──
+  bet UP   H= 15m  50.7% (48.5%) n=2000      halves 53.4% (50.3%) n=1042 | 47.8% (44.7%) n=958  thirds 52.9% (49.1%) n=673 | 50.8% (47.1%) n=711 | 48.2% (44.3%) n=616
+  bet DOWN H= 15m  49.3% (47.1%) n=2000      halves 46.5% (43.5%) n=1042 | 52.2% (49.0%) n=958  thirds 47.0% (43.2%) n=673 | 49.2% (45.6%) n=711 | 51.8% (47.8%) n=616
+  bet UP   H= 30m  49.2% (47.0%) n=2000      halves 49.9% (46.9%) n=1042 | 48.4% (45.3%) n=958  thirds 49.5% (45.7%) n=673 | 49.5% (45.8%) n=711 | 48.5% (44.6%) n=616
+  bet DOWN H= 30m  50.8% (48.6%) n=2000      halves 50.1% (47.1%) n=1042 | 51.6% (48.4%) n=958  thirds 50.5% (46.8%) n=673 | 50.5% (46.8%) n=711 | 51.5% (47.5%) n=616
+  bet UP   H= 60m  50.8% (48.7%) n=2000      halves 51.2% (48.2%) n=1042 | 50.4% (47.3%) n=958  thirds 49.6% (45.9%) n=673 | 52.3% (48.6%) n=711 | 50.5% (46.5%) n=616
+  bet DOWN H= 60m  49.0% (46.9%) n=2000      halves 48.6% (45.5%) n=1042 | 49.6% (46.4%) n=958  thirds 50.1% (46.3%) n=673 | 47.7% (44.0%) n=711 | 49.5% (45.6%) n=616
+  bet UP   H=120m  50.9% (48.8%) n=2000      halves 51.1% (48.0%) n=1042 | 50.8% (47.7%) n=958  thirds 49.8% (46.0%) n=673 | 52.7% (49.1%) n=711 | 50.2% (46.2%) n=616
+  bet DOWN H=120m  49.0% (46.9%) n=2000      halves 48.9% (45.9%) n=1042 | 49.2% (46.0%) n=958  thirds 50.2% (46.5%) n=673 | 47.3% (43.6%) n=711 | 49.8% (45.9%) n=616
+

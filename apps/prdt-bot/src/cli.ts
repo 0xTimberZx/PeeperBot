@@ -1869,7 +1869,7 @@ async function cmdSpeedSpam(flags: Map<string, string>): Promise<void> {
     const day = (t: number): string => new Date(t).toISOString().slice(0, 10);
     const bands = parseBands(flags.get("bands") ?? "1/4-1/3,<1/4");
     const nControl = Number(flags.get("control") ?? 0);
-    console.log(`═══════ One wallet spamming a side, ${bands.map((x) => x.label.replace(" (for comparison)", "")).join(" vs ")} · ${asset} · Speed Markets, Arbitrum ═══════`);
+    console.log(`═══════ One wallet spamming a side, ${flags.get("short-runs") === "true" ? "short runs (live rule, 0/3 1/3 0/4 1/4 alone, old 5+ band)" : bands.map((x) => x.label.replace(" (for comparison)", "")).join(" vs ")} · ${asset} · Speed Markets, Arbitrum ═══════`);
     console.log(`${bets.length} USDC/USDT bets · ${day(start)} → ${day(end)} · contract's own results · prices FEED_SOURCE=${process.env.FEED_SOURCE ?? "binance"}`);
     console.log(`≥ 80% of the wallet's settled short bets (expiry ≤ 15m) on one side · entry = 5m close at/after the event · flat loses · breakeven ${(be * 100).toFixed(1)}%`);
     console.log("win rate (Wilson 95% floor) n · halves and thirds are equal calendar slices, oldest first\n");
