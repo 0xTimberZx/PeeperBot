@@ -161,12 +161,25 @@ export function formatTimedRecord(rows: readonly TimedResult[]): string {
     line("  No leverage open ", real.filter((r) => !r.levOpen)),
   ];
   if (paper.length > 0) out.push(line("  Paper (not placed)", paper));
+  out.push(
+    "By length (real plays):",
+    line("  30 min or less   ", real.filter((r) => r.minutes <= 30)),
+    line("  31 min to 2h     ", real.filter((r) => r.minutes > 30 && r.minutes < 120)),
+    line("  2h or more       ", real.filter((r) => r.minutes >= 120))
+  );
   const a = real.filter((r) => r.levOpen).length;
   const b = real.filter((r) => !r.levOpen).length;
+  const short = real.filter((r) => r.minutes <= 30).length;
+  const long = real.filter((r) => r.minutes >= 120).length;
   out.push(
     a < 20 || b < 20
-      ? `Too few to compare yet (need about 20 in each group; have ${a} and ${b}). Two groups this small can differ by 20+ points from luck alone.`
-      : "Compare the win rates and the smooth-win share: a real difference shows up in both."
+      ? `Leverage open vs not: too few to compare yet (about 20 each needed; have ${a} and ${b}). Groups this small can differ by 20+ points from luck alone.`
+      : "Leverage open vs not: compare the win rates and the smooth-win share; a real difference shows up in both."
+  );
+  out.push(
+    short < 20 || long < 20
+      ? `30 min vs 2h+: too few to compare yet (have ${short} and ${long}).`
+      : "30 min vs 2h+: compare the win rates; the fade backtest found 60m worse than 30m, so longer isn't automatically safer."
   );
   return out.join("\n");
 }
