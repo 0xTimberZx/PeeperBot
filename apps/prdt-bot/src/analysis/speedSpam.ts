@@ -111,6 +111,80 @@ export function scoreSpam(events: readonly SpamEvent[], candles5m: readonly Cand
   });
 }
 
+/** A win-rate band for the history test. */
+export interface WinBand {
+  label: string;
+  lo: number;
+  hi: number;
+}
+
+const frac = (x: string): number => {
+  const [a, b] = x.split("/");
+  const v = b === undefined ? Number(a) : Number(a) / Number(b);
+  if (!Number.isFinite(v) || v < 0 || v > 1) throw new Error(`bad win rate "${x}"`);
+  return v;
+};
+
+/** "1/4-1/3,<1/4" → bands. "a-b" includes both ends; "<b" is under b. */
+export function parseBands(s: string): WinBand[] {
+  return s
+    .split(",")
+    .map((x) => x.trim())
+    .filter((x) => x.length > 0)
+    .map((x) => {
+      if (x.startsWith("<")) return { label: `won under ${x.slice(1)} (for comparison)`, lo: 0, hi: frac(x.slice(1)) - 1e-6 };
+      const [a, b] = x.split("-");
+      if (b === undefined) throw new Error(`bad band "${x}": use lo-hi or <hi`);
+      const [lo, hi] = [frac(a!), frac(b)];
+      if (lo > hi) throw new Error(`bad band "${x}": lo > hi`);
+      return { label: `won ${a}–${b}`, lo, hi };
+    });
+}
+
+export interface ControlRow {
+  hold: number;
+  up: Bucket;
+  down: Bucket;
+  halvesUp: Bucket[];
+  halvesDown: Bucket[];
+  thirdsUp: Bucket[];
+  thirdsDown: Bucket[];
+}
+
+/**
+ * No-event control: `count` 5m closes drawn at random (seeded, repeatable) from [start, end),
+ * leaving out any within `gapMs` of an event; each scored UP and DOWN with the same holds.
+ */
+export function controlRows(events: readonly Pick<SpamEvent, "time">[], candles5m: readonly Candle[], start: number, end: number, gapMs: number, count: number, seed = 1, holds = SPAM_HOLDS): ControlRow[] {
+  const b = bars5(candles5m);
+  const near = events.map((e) => Math.ceil(e.time / BAR) * BAR).sort((x, y) => x - y);
+  const clear = (t: number): boolean => {
+    let lo = 0;
+    let hi = near.length;
+    while (lo < hi) {
+      const m = (lo + hi) >> 1;
+      if (near[m]! < t - gapMs) lo = m + 1;
+      else hi = m;
+    }
+    return lo >= near.length || near[lo]! > t + gapMs;
+  };
+  const pool = b.times.filter((t) => t >= start && t < end && clear(t));
+  let x = seed >>> 0 || 1;
+  const rnd = (): number => {
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    return (x >>> 0) / 2 ** 32;
+  };
+  const picks = pool.length === 0 ? [] : Array.from({ length: count }, () => ({ entry: pool[Math.floor(rnd() * pool.length)]! }));
+  return holds.map((hold) => {
+    const f = (side: BetSide) => (xs: readonly { entry: number }[]): Bucket => bucket(xs.map((t) => betResult(b, side, t.entry, hold)));
+    const h = slices(picks, start, end, 2);
+    const th = slices(picks, start, end, 3);
+    return { hold, up: f("UP")(picks), down: f("DOWN")(picks), halvesUp: h.map(f("UP")), halvesDown: h.map(f("DOWN")), thirdsUp: th.map(f("UP")), thirdsDown: th.map(f("DOWN")) };
+  });
+}
+
 const pct = (x: number): string => `${(x * 100).toFixed(1)}%`;
 const cell = (x: Bucket): string => (x.n === 0 ? "—" : `${pct(x.rate)} (${pct(x.floor)}) n=${x.n}`);
 
@@ -300,4 +374,18 @@ export function formatFollowStats(label: string, s: FollowStats): string {
     `  further move against you, entering at the fade:  ${risk(s.adverseAfterFade)}`,
     ...s.atFade.map((x) => `  bet the trader's side at the fade, H=${String(x.hold).padStart(3)}m  ${cell(x.b)}  halves ${x.halves.map(cell).join(" | ")}`),
   ].join("\n");
+}
+
+export function formatControlRows(label: string, rows: readonly ControlRow[], be: number): string {
+  const L = [`── ${label} ──`];
+  for (const r of rows) {
+    for (const [name, all, h, t] of [
+      ["bet UP  ", r.up, r.halvesUp, r.thirdsUp],
+      ["bet DOWN", r.down, r.halvesDown, r.thirdsDown],
+    ] as const) {
+      const pass = [...h, ...t].every((x) => x.n > 0 && x.floor > be);
+      L.push(`  ${name} H=${String(r.hold).padStart(3)}m  ${cell(all).padEnd(25)} halves ${h.map(cell).join(" | ")}  thirds ${t.map(cell).join(" | ")}${pass ? "  PASS" : ""}`);
+    }
+  }
+  return L.join("\n");
 }
