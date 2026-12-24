@@ -57,7 +57,7 @@ import { scoreBets, CONTROL_K, bars5, formatBursts, isShort, HOLDS, runBurstGrid
 import { roundsToBets, summarizeRounds } from "./analysis/pancakeBursts.js";
 import { syncRounds, BSC_RPC, PANCAKE_PREDICTION_BTC, type RoundsCache } from "./feed/pancakePrediction.js";
 import { syncSpeedBets, countChained, fillCollateral, isStableBet, STABLES, ARBITRUM_RPC, SPEED_MARKETS_AMM, CHAINED_SPEED_MARKETS_AMM, DEFAULT_FROM_BLOCK, type SpeedCache } from "./feed/speedMarkets.js";
-import { spamEvents, scoreSpam, formatSpamRows, followStats, formatFollowStats, DEFAULT_SPAM_PARAMS, type SpamParams } from "./analysis/speedSpam.js";
+import { spamEvents, scoreSpam, formatSpamRows, followStats, formatFollowStats, parseBands, controlRows, formatControlRows, DEFAULT_SPAM_PARAMS, type SpamParams } from "./analysis/speedSpam.js";
 import { SpeedSpamWatcher } from "./watch/speedSpamWatch.js";
 import { FadeReviewLog } from "./watch/fadeReview.js";
 import {
@@ -1840,6 +1840,7 @@ async function cmdPancakeBursts(flags: Map<string, string>): Promise<void> {
  *   speedspam --test             send one sample alert
  *   speedspam --history          how BTC moved after past events (needs the speedbursts cache)
  * Options: [--asset BTC] [--window 120] [--min-bets 5]
+ * History only: [--bands "1/4-1/3,<1/4"] win-rate bands ("lo-hi" inclusive, "<hi" under) · [--control N] N random no-event times
  */
 async function cmdSpeedSpam(flags: Map<string, string>): Promise<void> {
   const cfg = loadConfig();
@@ -1864,16 +1865,24 @@ async function cmdSpeedSpam(flags: Map<string, string>): Promise<void> {
     const c1 = await fetchSpan(`${asset}USDT`, "1m", start, Math.min(Date.now(), end + 3 * 3_600_000), `data/candles-${asset}USDT-1m.json`);
     const be = 1 / cfg.payout;
     const day = (t: number): string => new Date(t).toISOString().slice(0, 10);
-    console.log(`═══════ One wallet spamming a side, winning 1/4–1/3 · ${asset} · Speed Markets, Arbitrum ═══════`);
+    const bands = parseBands(flags.get("bands") ?? "1/4-1/3,<1/4");
+    const nControl = Number(flags.get("control") ?? 0);
+    console.log(`═══════ One wallet spamming a side, ${bands.map((x) => x.label.replace(" (for comparison)", "")).join(" vs ")} · ${asset} · Speed Markets, Arbitrum ═══════`);
     console.log(`${bets.length} USDC/USDT bets · ${day(start)} → ${day(end)} · contract's own results · prices FEED_SOURCE=${process.env.FEED_SOURCE ?? "binance"}`);
     console.log(`≥ 80% of the wallet's settled short bets (expiry ≤ 15m) on one side · entry = 5m close at/after the event · flat loses · breakeven ${(be * 100).toFixed(1)}%`);
     console.log("win rate (Wilson 95% floor) n · halves and thirds are equal calendar slices, oldest first\n");
     for (const w of [60, 120]) {
       for (const n of [5, 10]) {
-        for (const [band, lo, hi] of [["won 1/4–1/3", 1 / 4, 1 / 3], ["won under 1/4 (for comparison)", 0, 1 / 4 - 1e-6]] as const) {
+        const all: { time: number }[] = [];
+        for (const { label: band, lo, hi } of bands) {
           const ev = spamEvents(bets, { ...p, windowMs: w * 60_000, minBets: n, minWinRate: lo, maxWinRate: hi });
+          all.push(...ev);
           console.log(formatSpamRows(`${band} · ≥${n} bets in ${w}m`, ev, scoreSpam(ev, c5, start, end), be) + "\n");
           if (lo > 0) console.log(formatFollowStats(`${band} · ≥${n} bets in ${w}m · 2h`, followStats(ev, c1, start, end)) + "\n");
+        }
+        if (nControl > 0) {
+          const rows = controlRows(all, c5, start, end, w * 60_000, nControl, w * 100 + n);
+          console.log(formatControlRows(`no-event control · ${nControl} random 5m closes ≥ ${w}m from any event above (≥${n} bets in ${w}m)`, rows, be) + "\n");
         }
       }
     }

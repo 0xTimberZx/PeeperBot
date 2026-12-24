@@ -5,6 +5,8 @@
 //   "closed", "closed eth"               you're out
 //   "positions"                          what's open
 //   "gauge"                              how past survival gauges held up
+//   "commands" or /help                  this list, with examples
+//   "silent" / "loud"                    mute / unmute gauges and cover-bet ideas
 //
 // A leverage position at 25x+ also gets a survival gauge every 4 hours: the
 // rough chance its liquidation level isn't reached before the next major
@@ -104,6 +106,11 @@ export interface Position {
 /** Leverage at or above this gets a survival gauge every GAUGE_EVERY_MS. */
 export const GAUGE_MIN_LEVERAGE = 25;
 export const GAUGE_EVERY_MS = 4 * 3_600_000;
+
+/** Where silent mode is kept: next to the positions file (never uploaded either). */
+export function modePath(positionsPath: string): string {
+  return /positions\.json$/.test(positionsPath) ? positionsPath.replace(/positions\.json$/, "positions-mode.json") : `${positionsPath}.mode.json`;
+}
 
 /** Older 5m bars ending at endTime, for checking how past gauges turned out. */
 export type HistFetch = (symbol: string, endTime: number, limit: number) => Promise<Candle[]>;
@@ -206,9 +213,32 @@ export function checkPosition(
 
 export type BarFetch = (symbol: string, limit: number) => Promise<Candle[]>;
 
+/** What you can send the bot about your own trades ("commands" or /help in the owner chat). */
+export const OWNER_COMMANDS = [
+  "📋 Commands (owner chat)",
+  "",
+  "Log a position (I only watch, never trade):",
+  "  btc 40x short @ 47350   leverage position; leave out @ to use the current price",
+  "  eth up 30m · btc down 1h · put 2h   a timed bet, scored at expiry",
+  "Change or close:",
+  "  reduced btc leverage to 40x   moves the rough liquidation level and re-arms the warnings",
+  "  closed · closed btc   you're out (closes every open position in that coin)",
+  "Look:",
+  "  positions   what's open",
+  "  gauge   how past survival gauges held up",
+  "  /streak   the live fade record",
+  "Quiet:",
+  "  silent   mute the extras (survival gauges, cover-bet ideas); warnings and alerts still come",
+  "  loud   turn the extras back on",
+  "",
+  "Tip: to log without chatter, send it once with the entry (\"btc 40x short @ 47350\"), then stay silent: you'll only hear at 20% (80x+), halfway, 80% and at the level. Add to a position by sending \"closed btc\", then the merged position as your exchange shows it.",
+].join("\n");
+
 /** Open positions, kept in one small file between jobs. */
 export class PositionBook {
   private open: Position[] = [];
+  /** Silent mode: no survival gauges or cover-bet ideas (gauges are still logged privately). */
+  private silent = false;
 
   constructor(
     private readonly path: string | null,
@@ -221,6 +251,26 @@ export class PositionBook {
       if (path !== null) this.open = JSON.parse(readFileSync(path, "utf8")) as Position[];
     } catch {
       // none yet
+    }
+    try {
+      if (path !== null) this.silent = (JSON.parse(readFileSync(modePath(path), "utf8")) as { silent?: boolean }).silent === true;
+    } catch {
+      // loud by default
+    }
+  }
+
+  get isSilent(): boolean {
+    return this.silent;
+  }
+
+  private setSilent(on: boolean): void {
+    this.silent = on;
+    if (this.path === null) return;
+    try {
+      mkdirSync(dirname(this.path), { recursive: true });
+      writeFileSync(modePath(this.path), JSON.stringify({ silent: on }));
+    } catch {
+      // kept for this job only
     }
   }
 
@@ -245,6 +295,16 @@ export class PositionBook {
 
   /** Handle one owner message. Returns the answer, or null when it isn't about a position. */
   async handle(text: string, messageId: number, sentAt: number): Promise<string | null> {
+    const t = text.trim().toLowerCase().replace(/[.!]+$/, "");
+    if (/^\/?(commands|command|help|menu)\??$/.test(t)) return OWNER_COMMANDS;
+    if (/^\/?(silent|silence|quiet|mute)( mode)?( on)?$/.test(t)) {
+      this.setSilent(true);
+      return "🔕 Silent: no survival gauges or cover-bet ideas. You'll still get the 20/50/80% warnings, the liquidation-level message, timed-bet results and fade alerts. Send \"loud\" to undo.";
+    }
+    if (/^\/?(loud|unmute|unsilent|silent off|quiet off)( mode)?$/.test(t)) {
+      this.setSilent(false);
+      return "🔔 Loud: survival gauges every 4h (25x+) and cover-bet ideas (80x+) are back on.";
+    }
     if (/^\/?(gauge|gauges|survival)\??$/i.test(text.trim())) return this.gaugeReport(sentAt);
     const m = parsePosition(text);
     if (m === null) return null;
@@ -392,14 +452,15 @@ export class PositionBook {
         cache.set(key, bars);
       }
       // A cover idea only while no timed bet (a "DTE" play) is logged.
-      const r = checkPosition(p, bars, now, { suggestCover: !this.open.some((x) => x.endsAt !== null) });
+      const r = checkPosition(p, bars, now, { suggestCover: !this.silent && !this.open.some((x) => x.endsAt !== null) });
       this.open = r.done ? this.open.filter((x) => x !== p) : this.open.map((x) => (x === p ? r.next : x));
       for (const text of r.messages) out.push({ replyTo: p.messageId, text });
       if (!r.done) {
         const g = await this.maybeGauge(r.next, now);
         if (g !== null) {
           this.open = this.open.map((x) => (x === r.next ? { ...x, lastGaugeAt: now } : x));
-          out.push({ replyTo: p.messageId, text: g });
+          // Silent: still logged for calibration, just not sent.
+          if (!this.silent) out.push({ replyTo: p.messageId, text: g });
         }
       }
     }

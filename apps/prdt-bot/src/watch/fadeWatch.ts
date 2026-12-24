@@ -23,7 +23,7 @@ import type { Dir } from "../analysis/prdtJournal.js";
 import { FadeOutcomeLog, callKey, handleReplies, latestOutcomes, TelegramError, type TelegramInbox, type TgMessage } from "./fadeReplies.js";
 import { FadeReviewLog, formatReviewMessage, reviewFadeCall } from "./fadeReview.js";
 import { PURGE_ASK, WELCOME, parseCommand, purgeDone, type SubscriberStore } from "./subscribers.js";
-import { PositionBook } from "./positions.js";
+import { OWNER_COMMANDS, PositionBook } from "./positions.js";
 import { formatStreaks, streakHighlight, streakStats } from "../analysis/streaks.js";
 import { describeGap, fmtPrice, gapAgainst, type GapState } from "../analysis/imbalance.js";
 import {
@@ -551,7 +551,9 @@ export class FadeWatcher {
       text =
         cmd === "purge" || cmd === "purge-confirm"
           ? "This is the owner chat: it always gets every alert, and your record lives in the bot's main log, so /purge doesn't apply here."
-          : "This is the owner chat — you already get every alert. Others can press Start on the bot to get them by direct message.";
+          : cmd === "help"
+            ? OWNER_COMMANDS
+            : "This is the owner chat — you already get every alert. Others can press Start on the bot to get them by direct message.";
     } else if (this.subscribers === null) {
       text = "Direct-message alerts aren't switched on for this bot yet. Nothing about you has been stored.";
     } else if (cmd === "start" || cmd === "help") {

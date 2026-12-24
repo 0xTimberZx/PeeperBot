@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { spamEvents, scoreSpam, followSteps, followStats, formatSpamEvent, DEFAULT_SPAM_PARAMS } from "./speedSpam.js";
+import { spamEvents, scoreSpam, followSteps, followStats, formatSpamEvent, parseBands, controlRows, DEFAULT_SPAM_PARAMS } from "./speedSpam.js";
 import { SpeedSpamWatcher, liveLost } from "../watch/speedSpamWatch.js";
 import { USDC, type SpeedBet, type SpeedCache } from "../feed/speedMarkets.js";
 import type { ScoredBet } from "./speedBursts.js";
@@ -118,5 +118,34 @@ describe("after the alert", () => {
     for (let k = 27; k <= 35; k++) await w.scan(T0 + k * MIN);
     expect(sent.map((a) => [...a.reason][0])).toEqual(["👀", "🔄", "✅"]);
     expect(sent.map((a) => a.reason).join()).not.toContain("0x");
+  });
+});
+
+describe("history bands and control", () => {
+  it("parses lo-hi and <hi bands", () => {
+    const [a, b, c] = parseBands("1/4-1/3, 1/5-1/3,<1/4");
+    expect(a).toMatchObject({ label: "won 1/4–1/3", lo: 0.25 });
+    expect(a!.hi).toBeCloseTo(1 / 3);
+    expect(b!.lo).toBeCloseTo(0.2);
+    expect(c).toMatchObject({ label: "won under 1/4 (for comparison)", lo: 0 });
+    expect(c!.hi).toBeLessThan(0.25);
+    expect(() => parseBands("1/3-1/4")).toThrow();
+    expect(() => parseBands("0.4")).toThrow();
+  });
+  it("the old 1/5–1/3 band still catches 1 of 5", () => {
+    const [old] = parseBands("1/5-1/3");
+    expect(spamEvents(run("LLWLLLL"), { ...DEFAULT_SPAM_PARAMS, minWinRate: old!.lo, maxWinRate: old!.hi })).toHaveLength(1);
+  });
+  it("control draws repeatable random closes away from events and scores both sides", () => {
+    const bars: Candle[] = Array.from({ length: 300 }, (_, i) => ({ openTime: T0 + i * 5 * MIN, open: 0, high: 0, low: 0, close: 100 + i, volume: 1, closeTime: 0 }));
+    const end = T0 + 300 * 5 * MIN;
+    const ev = [{ time: T0 + 100 * 5 * MIN }];
+    const a = controlRows(ev, bars, T0, end, 60 * MIN, 200, 7, [30]);
+    expect(controlRows(ev, bars, T0, end, 60 * MIN, 200, 7, [30])).toEqual(a);
+    // Rising prices: UP always wins, DOWN never; draws near the end lack an exit bar.
+    expect(a[0]!.up.rate).toBe(1);
+    expect(a[0]!.down.wins).toBe(0);
+    expect(a[0]!.up.n).toBeGreaterThan(150);
+    expect(controlRows([], bars, T0, end, 60 * MIN, 0, 7, [30])[0]!.up.n).toBe(0);
   });
 });
