@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { spamEvents, scoreSpam, followSteps, followStats, formatSpamEvent, parseBands, controlRows, shortRunRules, alertsPerDay, DEFAULT_SPAM_PARAMS } from "./speedSpam.js";
+import { spamEvents, scoreSpam, followSteps, followStats, formatSpamEvent, parseBands, controlRows, shortRunRules, alertsPerDay, runningLosers, DEFAULT_SPAM_PARAMS, type LiveBet } from "./speedSpam.js";
 import { SpeedSpamWatcher, liveLost } from "../watch/speedSpamWatch.js";
 import { USDC, type SpeedBet, type SpeedCache } from "../feed/speedMarkets.js";
 import type { ScoredBet } from "./speedBursts.js";
@@ -17,9 +17,12 @@ const run = (s: string, side: "UP" | "DOWN" = "DOWN", wallet = 1, from = T0): Sc
 
 const spamEvents5 = (b: ScoredBet[], p = P5) => spamEvents(b, p);
 
-describe("short-run scoreboards (default): 0/3, 0/4, 1/3, 1/4", () => {
-  it("fires on 0 of 3, 1 of 3, 0 of 4 and 1 of 4, at the bet that makes it", () => {
-    expect(spamEvents(run("LLL"))).toMatchObject([{ wins: 0, bets: 3, time: T0 + 11 * MIN }]);
+describe("short-run scoreboards (default): 0/2, 0/3, 0/4, 1/3, 1/4", () => {
+  it("fires on 0 of 2, 1 of 3, 0 of 4 and 1 of 4, at the bet that makes it", () => {
+    expect(spamEvents(run("LLL"))).toMatchObject([{ wins: 0, bets: 2, time: T0 + 6 * MIN }]); // 0/2 is first
+    expect(spamEvents(run("WL"))).toEqual([]); // 1 of 2 doesn't count
+    expect(spamEvents(run("WLL"))).toMatchObject([{ wins: 1, bets: 3 }]); // 1 of 2 no, then 1 of 3
+
     expect(spamEvents(run("LWL"))).toMatchObject([{ wins: 1, bets: 3 }]);
     expect(spamEvents(run("WWLL"))).toEqual([]); // 2 of 4
     expect(spamEvents(run("WLWLL"))).toEqual([]); // 1/3? no: 2 of 3, 2 of 4, 2 of 5
@@ -28,9 +31,28 @@ describe("short-run scoreboards (default): 0/3, 0/4, 1/3, 1/4", () => {
   it("fires once per run, not again as it grows", () => {
     expect(spamEvents(run("LLLLLLL"))).toHaveLength(1);
   });
-  it("needs 3 bets on one side", () => {
-    expect(spamEvents(run("LL"))).toEqual([]);
-    expect(spamEvents([...run("LL"), ...run("L", "UP", 1, T0 + 12 * MIN)])).toEqual([]);
+  it("needs 2 bets, nearly all on one side", () => {
+    expect(spamEvents(run("L"))).toEqual([]);
+    expect(spamEvents([...run("L", "UP", 1, T0 - 10 * MIN), ...run("LL")])).toEqual([]); // 2 of 3 on one side
+  });
+});
+
+describe("losing right now (before expiry)", () => {
+  const lb = (state: LiveBet["state"], i: number, direction: "UP" | "DOWN" = "DOWN", wallet = 1): LiveBet => ({ wallet, direction, createdAt: T0 + i * MIN, strikeTime: T0 + (i + 10) * MIN, state });
+  const now = T0 + 5 * MIN;
+  it("flags 3+ bets lost or behind, at least one still running, none ahead and no win", () => {
+    expect(runningLosers([lb("losing", 0), lb("losing", 1), lb("losing", 2)], now)).toMatchObject([{ side: "DOWN", bets: 3, running: 3, wins: 0 }]);
+    expect(runningLosers([lb("losing", 0), lb("losing", 1)], now)).toEqual([]);
+    expect(runningLosers([lb("losing", 0), lb("losing", 1), lb("winning", 2)], now)).toEqual([]);
+    expect(runningLosers([lb("losing", 0), lb("losing", 1), lb("losing", 2), lb("won", -20)], now)).toEqual([]);
+    expect(runningLosers([lb("losing", 0), lb("losing", 1), lb("losing", 2), lb("losing", 3, "UP")], now)).toEqual([]); // 3 of 4 on one side
+  });
+  it("says it's early and never names the wallet", () => {
+    const [e] = runningLosers([lb("losing", 0), lb("losing", 1), lb("losing", 2)], now);
+    const t = formatSpamEvent("BTC", e!);
+    expect(t).toContain("losing right now");
+    expect(t).toContain("3 still running");
+    expect(t).not.toContain("0x");
   });
 });
 
@@ -201,5 +223,21 @@ describe("short-run history rules", () => {
     const ev = [0.1, 0.2, 0.3, 2.5].map((d) => ({ time: T0 + d * D }));
     expect(alertsPerDay(ev, T0, T0 + 4 * D)).toMatchObject({ days: 4, median: 0.5, busiest: 3, busiestDay: "2026-01-14", activeDays: 2, mean: 1 });
     expect(alertsPerDay([], T0, T0 + 3 * D)).toMatchObject({ days: 3, median: 0, busiest: 0 });
+  });
+});
+
+describe("live tracker: losing right now", () => {
+  it("alerts before the bets settle when 3 running bets are all behind, then not again when they settle", async () => {
+    const now = T0 + 6 * MIN;
+    const open: SpeedBet[] = [0, 1, 2].map((i) => ({ market: `0xo${i}`, wallet: "0xsecret", asset: "BTC", createdAt: T0 + i * MIN, strikeTime: T0 + (i + 10) * MIN, strikePrice: 100, direction: "DOWN", buyin: 5e6, block: i, collateral: USDC }));
+    const sent: Alert[] = [];
+    const price = async (_a: string, t: number) => (t >= now - 5000 ? 101 : 100); // up since they were placed: DOWN bets behind
+    const w = new SpeedSpamWatcher("BTC", { dispatch: async (a: Alert) => void sent.push(a) } as never, null, DEFAULT_SPAM_PARAMS, async () => ({ address: "", toBlock: 1, bets: open }), async () => {}, price, undefined, async () => []);
+    await w.scan(now);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.reason).toContain("losing right now");
+    expect(sent[0]!.reason).not.toContain("0x");
+    await w.scan(now + MIN);
+    expect(sent).toHaveLength(1);
   });
 });

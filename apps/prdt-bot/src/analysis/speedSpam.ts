@@ -2,8 +2,8 @@
 //
 // Definition: within the last W, one wallet has ≥ N settled short bets (expiry
 // ≤ 15 min) on the same side, that side is ≥ 80% of its settled short bets, and
-// it won between 1/4 and 1/3 of them. Short runs count too: with 3 or 4 bets,
-// a scoreboard of 0 or 1 won (0/3, 0/4, 1/3, 1/4) is enough.
+// it won between 1/4 and 1/3 of them. Short runs count too: with 2 to 4 bets,
+// a scoreboard of 0 or 1 won (0/2, 0/3, 0/4, 1/3, 1/4) is enough (1/2 isn't).
 // An event fires when a wallet enters that state (checked each time one of its
 // bets settles), then not again for that wallet and side for W.
 //
@@ -29,7 +29,7 @@ export interface SpamParams {
   maxBets?: number;
 }
 
-export const DEFAULT_SPAM_PARAMS: SpamParams = { windowMs: 120 * MIN, minBets: 3, minShare: 0.8, minWinRate: 1 / 4, maxWinRate: 1 / 3, noFloorUpTo: 4 };
+export const DEFAULT_SPAM_PARAMS: SpamParams = { windowMs: 120 * MIN, minBets: 2, minShare: 0.8, minWinRate: 1 / 4, maxWinRate: 1 / 3, noFloorUpTo: 4 };
 
 export interface SpamEvent {
   /** When the settling bet put the wallet in the state (ms). */
@@ -41,6 +41,48 @@ export interface SpamEvent {
   since: number;
   /** Anonymous key: for matching only, never printed. */
   wallet: number;
+  /** Set for a "losing right now" event: how many of the bets are still running. */
+  running?: number;
+}
+
+// ── Before expiry: a losing run still in progress ─────────────────────────────
+//
+// Bets still running are judged by the live price (OKX now vs OKX when placed).
+// A wallet is flagged when, within the window, its bets on one side have no win,
+// at least RUNNING_MIN of them are lost or losing right now, at least one is
+// still running, and none of the running ones is ahead.
+
+export type LiveState = "won" | "lost" | "losing" | "winning" | "unknown";
+export interface LiveBet {
+  wallet: number;
+  direction: BetSide;
+  createdAt: number;
+  strikeTime: number;
+  state: LiveState;
+}
+export const RUNNING_MIN = 3;
+
+export function runningLosers(bets: readonly LiveBet[], now: number, p: SpamParams = DEFAULT_SPAM_PARAMS, min = RUNNING_MIN): SpamEvent[] {
+  const byWallet = new Map<number, LiveBet[]>();
+  for (const b of bets) {
+    if (b.createdAt > now || b.strikeTime <= now - p.windowMs) continue;
+    const g = byWallet.get(b.wallet);
+    if (g) g.push(b);
+    else byWallet.set(b.wallet, [b]);
+  }
+  const out: SpamEvent[] = [];
+  for (const [wallet, g] of byWallet) {
+    for (const side of ["UP", "DOWN"] as BetSide[]) {
+      const mine = g.filter((b) => b.direction === side && b.state !== "unknown");
+      const n = (k: LiveState) => mine.filter((b) => b.state === k).length;
+      const bad = n("lost") + n("losing");
+      const share = mine.length / Math.max(1, g.filter((b) => b.state !== "unknown").length);
+      if (n("won") === 0 && n("winning") === 0 && n("losing") >= 1 && bad >= min && share >= p.minShare - EPS) {
+        out.push({ time: now, side, wins: 0, bets: bad, since: Math.min(...mine.map((b) => b.createdAt)), wallet, running: n("losing") });
+      }
+    }
+  }
+  return out;
 }
 
 const EPS = 1e-9;
@@ -255,6 +297,14 @@ export function formatSpamRows(label: string, events: readonly SpamEvent[], rows
 
 /** Alert text. Says what the flow is doing, never who. */
 export function formatSpamEvent(asset: string, e: SpamEvent, p: SpamParams = DEFAULT_SPAM_PARAMS): string {
+  if (e.running !== undefined) {
+    const done = e.bets - e.running;
+    return (
+      `🔴 Speed Markets · ${asset} · losing right now\n` +
+      `One trader has ${e.bets} ${e.side} bets going wrong: ${done > 0 ? `${done} lost, ` : ""}${e.running} still running and behind (live price), none ahead.\n` +
+      `Early warning, before they settle. For tracking only: not a proven signal for where ${asset} goes next.`
+    );
+  }
   return (
     `👀 Speed Markets · ${asset}\n` +
     `One trader keeps betting ${e.side} and is mostly losing: ${e.wins} of ${e.bets} won in the last ${p.windowMs / (60 * MIN)}h.\n` +

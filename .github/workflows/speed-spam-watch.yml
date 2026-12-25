@@ -15,7 +15,7 @@ name: Speed Markets watch
 # The push trigger starts it from the working branch, before it is on main.
 #
 # Secrets: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (same as the other watchers).
-# Variables (optional): SPEEDSPAM_WINDOW_MIN (120), SPEEDSPAM_MIN_BETS (3: short runs 0/3, 1/3, 0/4, 1/4 count; 5 = only the 1/4–1/3 band of 5+).
+# Variables (optional): SPEEDSPAM_WINDOW_MIN (120), SPEEDSPAM_MIN_BETS (2: short runs 0/2, 0/3, 1/3, 0/4, 1/4 count; 5 = only the 1/4–1/3 band of 5+). Bets still running are also checked by live price (3+ behind, none ahead).
 
 on:
   push:
@@ -68,7 +68,7 @@ jobs:
         if: github.event.inputs.test != 'true'
         env:
           WINDOW: ${{ vars.SPEEDSPAM_WINDOW_MIN || '120' }}
-          MIN_BETS: ${{ vars.SPEEDSPAM_MIN_BETS || '3' }}
+          MIN_BETS: ${{ vars.SPEEDSPAM_MIN_BETS || '2' }}
         run: npm run speedspam --workspace=apps/prdt-bot -- --watch --every 60 --minutes 200 --window "$WINDOW" --min-bets "$MIN_BETS"
       - name: Save sent alerts
         if: always() && hashFiles('apps/prdt-bot/data/speedspam-state.json') != ''
