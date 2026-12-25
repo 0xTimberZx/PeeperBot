@@ -5,9 +5,10 @@
 // at expiry (flat loses). Nothing is ever sent to a chain: there is no wallet,
 // no key and no transaction code here.
 //
-// Payout is an assumption (1.9x, breakeven 52.6%), not read from the contract.
-// The live gate is the fade-executor's: 50+ settled paper bets with the 95%
-// Wilson floor above breakeven. Meeting it only says so; going live is the
+// Payout: a win pays 2x the buy-in, but ~13.5% of fees are added on top
+// (LP fee ~11.5% + safe box 2%, read from the contract 2026-12-25), so a
+// 30-minute bet returns ~1.76x what you spend: breakeven ~56.7%.
+// The live gate: 50+ settled paper bets with the 95% Wilson floor above that. Meeting it only says so; going live is the
 // owner's call and needs separate code that does not exist.
 
 import { wilson } from "./postExpiry.js";
@@ -29,7 +30,7 @@ export interface PaperBet {
 }
 
 export const PAPER_HORIZON_MS = 30 * 60_000;
-export const PAPER_PAYOUT = 1.9;
+export const PAPER_PAYOUT = 1.76;
 export const PAPER_BREAKEVEN = 1 / PAPER_PAYOUT;
 export const GATE_MIN = 50;
 
@@ -58,7 +59,7 @@ export interface PaperLine {
   wins: number;
   rate: number;
   floor: number;
-  /** Profit in stakes at PAPER_PAYOUT: win +0.9, loss −1. */
+  /** Profit in stakes at PAPER_PAYOUT: win +0.76, loss −1. */
   pnl: number;
   gate: boolean;
 }
@@ -91,7 +92,7 @@ export function formatPaper(asset: string, bets: readonly PaperBet[]): string {
   const a = by((b) => b.rule === "against");
   const lines = [
     `🧪 Speed Markets dry-run bot · ${asset} · paper only, nothing placed`,
-    `Every losing-wallet alert, two 30-minute paper bets at the alert price: one with the wallet, one against. Payout assumed ${PAPER_PAYOUT}x (breakeven ${pc(PAPER_BREAKEVEN)}).`,
+    `Every losing-wallet alert, two 30-minute paper bets at the alert price: one with the wallet, one against. Payout ${PAPER_PAYOUT}x after Speed Markets' ~13.5% fees (breakeven ${pc(PAPER_BREAKEVEN)}).`,
     fmt("With the wallet", w),
     fmt("Against the wallet", a),
     `  By trigger, with / against: early (still running) ${by((b) => b.trigger === "running" && b.rule === "with").n > 0 ? pc(by((b) => b.trigger === "running" && b.rule === "with").rate) : "–"} / ${by((b) => b.trigger === "running" && b.rule === "against").n > 0 ? pc(by((b) => b.trigger === "running" && b.rule === "against").rate) : "–"} · settled ${by((b) => b.trigger === "settled" && b.rule === "with").n > 0 ? pc(by((b) => b.trigger === "settled" && b.rule === "with").rate) : "–"} / ${by((b) => b.trigger === "settled" && b.rule === "against").n > 0 ? pc(by((b) => b.trigger === "settled" && b.rule === "against").rate) : "–"}`,

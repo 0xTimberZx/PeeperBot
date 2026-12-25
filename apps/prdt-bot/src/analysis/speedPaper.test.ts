@@ -16,12 +16,13 @@ describe("speed paper bot", () => {
     expect(settlePaper(w!, 100).won).toBe(false);
     expect(settlePaper(a!, 100).won).toBe(false);
   });
-  it("gate needs 50+ and the floor above 52.6%", () => {
+  it("gate needs 50+ and the floor above 56.8% (1.76x)", () => {
     const mk = (n: number, wins: number) => Array.from({ length: n }, (_, i) => ({ ...paperBets({ asset: "BTC", side: "UP", trigger: "settled", at: T + i, entry: 1 })[0]!, won: i < wins }));
     expect(paperLine(mk(40, 36)).gate).toBe(false); // too few
-    expect(paperLine(mk(GATE_MIN, 28)).gate).toBe(false); // 56%, floor too low
-    expect(paperLine(mk(200, 140)).gate).toBe(true);
-    expect(paperLine(mk(10, 5)).pnl).toBeCloseTo(5 * 0.9 - 5);
+    expect(paperLine(mk(GATE_MIN, 30)).gate).toBe(false); // 60%, floor too low
+    expect(paperLine(mk(200, 120)).gate).toBe(false); // 60%, floor ~53%: passes 52.6% but not 56.8%
+    expect(paperLine(mk(200, 140)).gate).toBe(true); // 70%, floor ~63%
+    expect(paperLine(mk(10, 5)).pnl).toBeCloseTo(5 * 0.76 - 5);
   });
   it("record says paper only and never shows a wallet", () => {
     const t = formatPaper("BTC", [settlePaper(paperBets({ asset: "BTC", side: "UP", trigger: "settled", at: T, entry: 100 })[0]!, 101)]);
