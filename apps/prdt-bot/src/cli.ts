@@ -57,7 +57,7 @@ import { scoreBets, CONTROL_K, bars5, formatBursts, isShort, HOLDS, runBurstGrid
 import { roundsToBets, summarizeRounds } from "./analysis/pancakeBursts.js";
 import { syncRounds, BSC_RPC, PANCAKE_PREDICTION_BTC, type RoundsCache } from "./feed/pancakePrediction.js";
 import { syncSpeedBets, countChained, fillCollateral, isStableBet, STABLES, ARBITRUM_RPC, SPEED_MARKETS_AMM, CHAINED_SPEED_MARKETS_AMM, DEFAULT_FROM_BLOCK, type SpeedCache } from "./feed/speedMarkets.js";
-import { spamEvents, scoreSpam, formatSpamRows, followStats, formatFollowStats, parseBands, controlRows, formatControlRows, DEFAULT_SPAM_PARAMS, type SpamParams } from "./analysis/speedSpam.js";
+import { spamEvents, scoreSpam, formatSpamRows, followStats, formatFollowStats, parseBands, controlRows, formatControlRows, shortRunRules, alertsPerDay, DEFAULT_SPAM_PARAMS, type SpamParams } from "./analysis/speedSpam.js";
 import { SpeedSpamWatcher } from "./watch/speedSpamWatch.js";
 import { FadeReviewLog } from "./watch/fadeReview.js";
 import {
@@ -1841,6 +1841,8 @@ async function cmdPancakeBursts(flags: Map<string, string>): Promise<void> {
  *   speedspam --history          how BTC moved after past events (needs the speedbursts cache)
  * Options: [--asset BTC] [--window 120] [--min-bets 3]
  * History only: [--bands "1/4-1/3,<1/4"] win-rate bands ("lo-hi" inclusive, "<hi" under) · [--control N] N random no-event times
+ *   [--short-runs] score the live default rule, each short-run scoreboard on its own (exactly 0/3, 1/3, 0/4, 1/4)
+ *   and the old 5+ band 1/4–1/3, with alerts per day (ignores --bands)
  */
 async function cmdSpeedSpam(flags: Map<string, string>): Promise<void> {
   const cfg = loadConfig();
@@ -1867,10 +1869,41 @@ async function cmdSpeedSpam(flags: Map<string, string>): Promise<void> {
     const day = (t: number): string => new Date(t).toISOString().slice(0, 10);
     const bands = parseBands(flags.get("bands") ?? "1/4-1/3,<1/4");
     const nControl = Number(flags.get("control") ?? 0);
-    console.log(`═══════ One wallet spamming a side, ${bands.map((x) => x.label.replace(" (for comparison)", "")).join(" vs ")} · ${asset} · Speed Markets, Arbitrum ═══════`);
+    console.log(`═══════ One wallet spamming a side, ${flags.get("short-runs") === "true" ? "short runs (live rule, 0/3 1/3 0/4 1/4 alone, old 5+ band)" : bands.map((x) => x.label.replace(" (for comparison)", "")).join(" vs ")} · ${asset} · Speed Markets, Arbitrum ═══════`);
     console.log(`${bets.length} USDC/USDT bets · ${day(start)} → ${day(end)} · contract's own results · prices FEED_SOURCE=${process.env.FEED_SOURCE ?? "binance"}`);
     console.log(`≥ 80% of the wallet's settled short bets (expiry ≤ 15m) on one side · entry = 5m close at/after the event · flat loses · breakeven ${(be * 100).toFixed(1)}%`);
     console.log("win rate (Wilson 95% floor) n · halves and thirds are equal calendar slices, oldest first\n");
+    if (flags.get("short-runs") === "true") {
+      const per = (ev: { time: number }[], from: number): string => {
+        const d = alertsPerDay(ev, from, end);
+        return `${d.days} days: median ${d.median}/day · mean ${d.mean.toFixed(2)} · busiest ${d.busiest} (${d.busiestDay}) · days with any ${d.activeDays}`;
+      };
+      const last90 = end - 90 * 86_400_000;
+      for (const w of [60, 120]) {
+        const all: { time: number }[] = [];
+        for (const { label, p: rp } of shortRunRules(w * 60_000, DEFAULT_SPAM_PARAMS)) {
+          const ev = spamEvents(bets, rp);
+          all.push(...ev);
+          console.log(formatSpamRows(`${label} · ${w}m`, ev, scoreSpam(ev, c5, start, end), be));
+          if (label.startsWith("live")) {
+            const by = new Map<string, number>();
+            for (const e of ev) {
+              const k = e.bets <= 4 ? `${e.wins}/${e.bets}` : "5+ band";
+              by.set(k, (by.get(k) ?? 0) + 1);
+            }
+            console.log(`  triggered by: ${["0/3", "1/3", "0/4", "1/4", "5+ band"].map((k) => `${k} ${by.get(k) ?? 0}`).join(" · ")}`);
+          }
+          console.log(`  alerts per day, all history ${per(ev, start)}`);
+          console.log(`  alerts per day, last 90 days ${per(ev.filter((e) => e.time >= last90), last90)}\n`);
+          console.log(formatFollowStats(`${label} · ${w}m · 2h`, followStats(ev, c1, start, end)) + "\n");
+        }
+        if (nControl > 0) {
+          const rows = controlRows(all, c5, start, end, w * 60_000, nControl, w * 100 + 3);
+          console.log(formatControlRows(`no-event control · ${nControl} random 5m closes ≥ ${w}m from any event above (${w}m)`, rows, be) + "\n");
+        }
+      }
+      return;
+    }
     for (const w of [60, 120]) {
       for (const n of [5, 10]) {
         const all: { time: number }[] = [];

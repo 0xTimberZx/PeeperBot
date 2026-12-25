@@ -25,6 +25,8 @@ export interface SpamParams {
   maxWinRate: number;
   /** Runs of up to this many bets have no lower bound on wins (0/3 and 0/4 count). 0 = off. */
   noFloorUpTo?: number;
+  /** History only: runs longer than this do not count (with minBets = maxBets, one exact scoreboard). Unset = no cap. */
+  maxBets?: number;
 }
 
 export const DEFAULT_SPAM_PARAMS: SpamParams = { windowMs: 120 * MIN, minBets: 3, minShare: 0.8, minWinRate: 1 / 4, maxWinRate: 1 / 3, noFloorUpTo: 4 };
@@ -69,7 +71,7 @@ export function spamEvents(bets: readonly ScoredBet[], p: SpamParams = DEFAULT_S
         const wins = mine.filter((b) => b.lost === false).length;
         const rate = wins / mine.length;
         const floor = mine.length <= (p.noFloorUpTo ?? 0) ? 0 : p.minWinRate;
-        const met = mine.length >= p.minBets && mine.length / win.length >= p.minShare - EPS && rate >= floor - EPS && rate <= p.maxWinRate + EPS;
+        const met = mine.length >= p.minBets && mine.length <= (p.maxBets ?? Infinity) && mine.length / win.length >= p.minShare - EPS && rate >= floor - EPS && rate <= p.maxWinRate + EPS;
         if (met && !on[side] && t - fired[side] >= p.windowMs) {
           out.push({ time: t, side, wins, bets: mine.length, since: Math.min(...mine.map((b) => b.createdAt)), wallet });
           fired[side] = t;
@@ -79,6 +81,51 @@ export function spamEvents(bets: readonly ScoredBet[], p: SpamParams = DEFAULT_S
     }
   }
   return out.sort((a, b) => a.time - b.time);
+}
+
+/** A labelled rule for the short-run history test. */
+export interface SpamRule {
+  label: string;
+  p: SpamParams;
+}
+
+/**
+ * The rules `speedspam --history --short-runs` scores, for a window:
+ * the live default; each short-run scoreboard on its own (exactly k bets, exactly j won,
+ * when the bet that makes it settles); and the old 5+ band 1/4–1/3 for comparison.
+ */
+export function shortRunRules(windowMs: number, base: SpamParams = DEFAULT_SPAM_PARAMS): SpamRule[] {
+  const live: SpamParams = { ...base, windowMs };
+  const exact = (j: number, k: number): SpamRule => ({
+    label: `exactly ${j}/${k}`,
+    p: { ...live, minBets: k, maxBets: k, minWinRate: j / k, maxWinRate: j / k, noFloorUpTo: 0 },
+  });
+  return [
+    { label: "live default (0–1 of 3–4, or 1/4–1/3 of 5+)", p: live },
+    exact(0, 3),
+    exact(1, 3),
+    exact(0, 4),
+    exact(1, 4),
+    { label: "old 5+ band 1/4–1/3", p: { ...live, minBets: 5, noFloorUpTo: 0, maxBets: undefined } },
+  ];
+}
+
+/** Alerts per UTC calendar day from `start` to `end`, quiet days included: median, busiest, and days with any. */
+export function alertsPerDay(events: readonly Pick<SpamEvent, "time">[], start: number, end: number): { days: number; median: number; busiest: number; busiestDay: string; activeDays: number; mean: number } {
+  const D = 86_400_000;
+  const d0 = Math.floor(start / D);
+  const days = Math.max(1, Math.ceil(end / D) - d0);
+  const per = new Array<number>(days).fill(0);
+  for (const e of events) {
+    const i = Math.floor(e.time / D) - d0;
+    if (i >= 0 && i < days) per[i]!++;
+  }
+  const sorted = [...per].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  const median = sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+  const busiest = sorted[sorted.length - 1]!;
+  const bi = per.indexOf(busiest);
+  return { days, median, busiest, busiestDay: new Date((d0 + bi) * D).toISOString().slice(0, 10), activeDays: per.filter((x) => x > 0).length, mean: events.length / days };
 }
 
 export interface SpamRow {

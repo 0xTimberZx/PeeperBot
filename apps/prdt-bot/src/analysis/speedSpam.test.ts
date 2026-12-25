@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { spamEvents, scoreSpam, followSteps, followStats, formatSpamEvent, parseBands, controlRows, DEFAULT_SPAM_PARAMS } from "./speedSpam.js";
+import { spamEvents, scoreSpam, followSteps, followStats, formatSpamEvent, parseBands, controlRows, shortRunRules, alertsPerDay, DEFAULT_SPAM_PARAMS } from "./speedSpam.js";
 import { SpeedSpamWatcher, liveLost } from "../watch/speedSpamWatch.js";
 import { USDC, type SpeedBet, type SpeedCache } from "../feed/speedMarkets.js";
 import type { ScoredBet } from "./speedBursts.js";
@@ -169,5 +169,37 @@ describe("history bands and control", () => {
     expect(a[0]!.down.wins).toBe(0);
     expect(a[0]!.up.n).toBeGreaterThan(150);
     expect(controlRows([], bars, T0, end, 60 * MIN, 0, 7, [30])[0]!.up.n).toBe(0);
+  });
+});
+
+describe("short-run history rules", () => {
+  const rules = shortRunRules(120 * MIN);
+  const rule = (label: string) => rules.find((r) => r.label === label)!.p;
+  it("lists the live default, each scoreboard, and the old 5+ band", () => {
+    expect(rules.map((r) => r.label)).toEqual(["live default (0–1 of 3–4, or 1/4–1/3 of 5+)", "exactly 0/3", "exactly 1/3", "exactly 0/4", "exactly 1/4", "old 5+ band 1/4–1/3"]);
+    expect(rules[0]!.p).toEqual({ ...DEFAULT_SPAM_PARAMS, windowMs: 120 * MIN });
+  });
+  it("each scoreboard fires only on its own exact count at the triggering bet", () => {
+    expect(spamEvents(run("LLL"), rule("exactly 0/3"))).toMatchObject([{ wins: 0, bets: 3 }]);
+    expect(spamEvents(run("LLL"), rule("exactly 1/3"))).toEqual([]);
+    expect(spamEvents(run("LLLL"), rule("exactly 0/4"))).toMatchObject([{ wins: 0, bets: 4 }]);
+    expect(spamEvents(run("WLL"), rule("exactly 1/3"))).toMatchObject([{ wins: 1, bets: 3 }]);
+    expect(spamEvents(run("WLLL"), rule("exactly 1/4"))).toMatchObject([{ wins: 1, bets: 4 }]);
+    // 1 of 4 after a 1 of 3: the 1/4 scoreboard still fires on its own (the live rule would not, being already on).
+    expect(spamEvents(run("WLLL"), rule("exactly 1/3"))).toMatchObject([{ wins: 1, bets: 3 }]);
+    expect(spamEvents(run("WLLL"))).toHaveLength(1);
+    expect(spamEvents(run("WWLL"), rule("exactly 1/4"))).toEqual([]);
+    // A run that grows past 4 fires 0/4 once, at the 4th bet, not at the 5th.
+    expect(spamEvents(run("LLLLL"), rule("exactly 0/4"))).toMatchObject([{ wins: 0, bets: 4, time: T0 + 16 * MIN }]);
+  });
+  it("the old band needs 5 bets and 1/4–1/3 won", () => {
+    expect(spamEvents(run("LLLL"), rule("old 5+ band 1/4–1/3"))).toEqual([]);
+    expect(spamEvents(run("WWLLLL"), rule("old 5+ band 1/4–1/3"))).toMatchObject([{ wins: 2, bets: 6 }]);
+  });
+  it("counts alerts per UTC day, quiet days included", () => {
+    const D = 86_400_000;
+    const ev = [0.1, 0.2, 0.3, 2.5].map((d) => ({ time: T0 + d * D }));
+    expect(alertsPerDay(ev, T0, T0 + 4 * D)).toMatchObject({ days: 4, median: 0.5, busiest: 3, busiestDay: "2026-01-14", activeDays: 2, mean: 1 });
+    expect(alertsPerDay([], T0, T0 + 3 * D)).toMatchObject({ days: 3, median: 0, busiest: 0 });
   });
 });
