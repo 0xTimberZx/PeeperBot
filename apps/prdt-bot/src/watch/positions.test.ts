@@ -323,3 +323,28 @@ describe("target for a leverage position", () => {
     expect(await book.handle("target off", 4, t)).toContain("cleared");
   });
 });
+
+describe("liq: exchange's exact liquidation price", () => {
+  it("replaces the rough level, is checked for side, and is cleared by a leverage change", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "posliq-"));
+    const px = 100_000;
+    const bars = async (_s: string, limit: number) => Array.from({ length: limit }, (_, i) => ({ openTime: T0 - (limit - i) * MIN, open: px, high: px, low: px, close: px, volume: 1, closeTime: T0 - (limit - i - 1) * MIN - 1 }));
+    const path = join(dir, "positions.json");
+    const book = new PositionBook(path, bars);
+    const saved = () => (JSON.parse(readFileSync(path, "utf8")) as Position[])[0]!;
+    expect(await book.handle("liq 98000", 1, T0)).toContain("No open leverage position");
+    await book.handle("btc 40x long @ 100000", 2, T0);
+    expect(await book.handle("liq 101000", 3, T0)).toContain("wrong side");
+    const r = (await book.handle("liq 98000", 4, T0))!;
+    expect(r).toContain("98,000");
+    expect(r).toContain("97,500"); // the rough one
+    expect(r).toContain("500 closer");
+    expect(roughLiq(saved())).toBe(98_000);
+    expect(await book.handle("target 100500", 5, T0)).toContain("liquidation (your exchange's) 98,000");
+    await book.handle("reduced btc leverage to 20x", 6, T0);
+    expect(saved().liq).toBeUndefined();
+    await book.handle("liq 95500", 7, T0);
+    expect(await book.handle("liq rough", 8, T0)).toContain("rough");
+    expect(saved().liq).toBeUndefined();
+  });
+});
