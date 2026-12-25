@@ -241,3 +241,22 @@ describe("live tracker: losing right now", () => {
     expect(sent).toHaveLength(1);
   });
 });
+
+describe("live tracker: dry-run paper bets", () => {
+  it("paper-trades each alert with and against, settles at 30m, and sends the record on Sunday evening once", async () => {
+    const sun = Date.UTC(2026, 11, 20, 18, 5); // Sunday 18:05 UTC
+    const now = sun;
+    const open: SpeedBet[] = [0, 1, 2].map((i) => ({ market: `0xp${i}`, wallet: "0xsecret", asset: "BTC", createdAt: now - (6 - i) * MIN, strikeTime: now + (i + 4) * MIN, strikePrice: 100, direction: "DOWN", buyin: 5e6, block: i, collateral: USDC }));
+    const sent: Alert[] = [];
+    const price = async (_a: string, t: number) => (t >= now - 5000 ? (t >= now + 29 * MIN ? 99 : 101) : 100);
+    const w = new SpeedSpamWatcher("BTC", { dispatch: async (a: Alert) => void sent.push(a) } as never, null, DEFAULT_SPAM_PARAMS, async () => ({ address: "", toBlock: 1, bets: open }), async () => {}, price, undefined, async () => []);
+    await w.scan(now);
+    expect(w.paperBook.map((b) => [b.rule, b.side, b.trigger, b.entry])).toEqual([["with", "DOWN", "running", 101], ["against", "UP", "running", 101]]);
+    await w.scan(now + 31 * MIN);
+    expect(w.paperBook.map((b) => b.won)).toEqual([true, false]); // 101 → 99: DOWN won
+    const records = sent.filter((a) => a.reason.includes("dry-run bot"));
+    expect(records).toHaveLength(1);
+    await w.scan(now + 40 * MIN);
+    expect(sent.filter((a) => a.reason.includes("dry-run bot"))).toHaveLength(1);
+  });
+});
