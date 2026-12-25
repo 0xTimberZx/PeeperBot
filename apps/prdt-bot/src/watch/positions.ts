@@ -7,6 +7,7 @@
 //   "gauge"                              how past survival gauges held up
 //   "commands" or /help                  this list, with examples
 //   "silent" / "loud"                    mute / unmute gauges and cover-bet ideas
+//   "target 48900" / "target off"        aim a leverage position: target-vs-liquidation odds, ping when it trades
 //   "record"                             timed plays split by leverage open / not, real / paper
 //   "paper btc up 30m"                   a timed play you didn't place (placebo)
 //
@@ -28,7 +29,7 @@ import { readFileSync, writeFileSync, mkdirSync, appendFileSync } from "node:fs"
 import { dirname } from "node:path";
 import type { Candle } from "../feed/binance.js";
 import { classifyReply } from "./fadeReplies.js";
-import { SESSION_NAME, calibration, perMinuteVol, survivalGauge, touched, type GaugeRecord } from "../analysis/survival.js";
+import { SESSION_NAME, calibration, normCdf, perMinuteVol, survivalGauge, touched, type GaugeRecord } from "../analysis/survival.js";
 
 const MIN = 60_000;
 /** A leverage position with no word from you for this long stops being watched. */
@@ -103,6 +104,11 @@ export interface Position {
   messageId: number;
   /** When the last survival gauge was sent (ms). */
   lastGaugeAt?: number;
+  /** A price you're aiming for with a leverage position ("target 48900"); told once when it trades. */
+  target?: number;
+  targetTold?: boolean;
+  /** Last close seen while a target is set, to catch a jump across it between checks. */
+  lastPx?: number;
   /** Timed play: was a leverage position open when it was logged? */
   levOpen?: boolean;
   /** Timed play logged but not placed (a placebo for "does my bet move price?"). */
@@ -112,6 +118,25 @@ export interface Position {
   mins?: number;
   best?: number;
   worst?: number;
+}
+
+/**
+ * Holding a leverage position toward a target: the chance price reaches the target before the rough
+ * liquidation level, and the chance of touching each within `hours`. Driftless random walk with recent
+ * 1m volatility: the no-edge baseline. Whether a liquidation cluster pulls price there is untested.
+ */
+export function targetOdds(o: { side: PosSide; price: number; liq: number; target: number; sigmaPerMin: number; hours?: number }): {
+  profitSide: boolean;
+  targetFirst: number | null;
+  touchTarget: number;
+  touchLiq: number;
+} {
+  const dT = Math.abs(Math.log(o.target / o.price));
+  const dL = Math.abs(Math.log(o.liq / o.price));
+  const s = o.sigmaPerMin * Math.sqrt((o.hours ?? 8) * 60);
+  const touch = (d: number): number => (s > 0 ? Math.max(0, Math.min(1, 2 * (1 - normCdf(d / s)))) : 0);
+  const profitSide = o.side === "LONG" ? o.target > o.price : o.target < o.price;
+  return { profitSide, targetFirst: profitSide && dT + dL > 0 ? dL / (dL + dT) : null, touchTarget: touch(dT), touchLiq: touch(dL) };
 }
 
 /** How a timed play won or lost, from its path. */
@@ -275,6 +300,21 @@ export function checkPosition(
       );
     }
   }
+  if (p.target !== undefined && p.targetTold !== true && fresh.length > 0) {
+    const t = p.target;
+    // Traded = a bar's range covers it, or price jumped across it between two bars.
+    const prev = (i: number): number | undefined => (i > 0 ? fresh[i - 1]!.close : p.lastPx);
+    const hit = fresh.some((c, i) => (c.low <= t && c.high >= t) || (prev(i) !== undefined && (prev(i)! - t) * (c.close - t) < 0));
+    next.lastPx = fresh[fresh.length - 1]!.close;
+    if (hit) {
+      next.targetTold = true;
+      const g = gain(p, p.target);
+      messages.push(
+        `🎯 ${describe(p)}: your target ${usd(p.target)} traded (${signed(g)} from entry${p.leverage === null ? "" : `, about ${signed(g * p.leverage, 1)} on margin before fees`}).\n` +
+          `If the plan was to let go here, this is the moment. A reversal after a run into a liquidation area is untested, so size any flip small.`
+      );
+    }
+  }
   if (p.endsAt !== null && p.leverage === null) {
     for (const c of fresh) {
       const g = gain(p, c.close);
@@ -333,6 +373,7 @@ export const OWNER_COMMANDS = [
   "Look:",
   "  positions   what's open",
   "  gauge   how past survival gauges held up",
+  "  target 48900   aim a leverage position at a price: odds of reaching it before liquidation, and a message when it trades (\"target off\" clears)",
   "  record   your timed plays: with vs without a leverage position open, and how they won (smooth, bumpy, gave it back, never ahead)",
   "  paper btc up 30m   log a bet you DON'T place: scored the same, kept apart in your record",
   "  /streak   the live fade record",
@@ -366,6 +407,47 @@ export class PositionBook {
     } catch {
       // loud by default
     }
+  }
+
+  /** "target 48900": set a target on the open leverage position and say how holding toward it looks. */
+  private async setTarget(asset: string | null, target: number): Promise<string> {
+    const mine = this.open.filter((p) => p.leverage !== null && p.endsAt === null && (asset === null || p.asset === asset));
+    if (mine.length === 0) return `No open leverage position${asset === null ? "" : ` in ${asset}`} logged. Log it first, e.g. "btc 40x long @ 48300", then "target 48900".`;
+    if (mine.length > 1) return 'More than one open leverage position: name the coin, e.g. "target btc 48900".';
+    const p = mine[0]!;
+    const liq = roughLiq(p)!;
+    let recent: Candle[];
+    try {
+      recent = await this.bars(`${p.asset}USDT`, 1000);
+    } catch {
+      return `I couldn't get the ${p.asset} price just now. Try again in a minute.`;
+    }
+    const price = [...recent].sort((a, b) => a.openTime - b.openTime)[recent.length - 1]?.close;
+    const sigma = perMinuteVol(recent);
+    if (price === undefined || sigma === null) return `Not enough recent ${p.asset} prices to work it out. Try again in a minute.`;
+    if (Math.abs(target / price - 1) > 0.25) return `Target ${usd(target)} is far from the ${p.asset} price (${usd(price)}). Send it again with the right one.`;
+    const o = targetOdds({ side: p.side, price, liq, target, sigmaPerMin: sigma });
+    this.open = this.open.map((x) => (x === p ? { ...x, target, targetTold: false } : x));
+    this.save();
+    const pc = (x: number): string => `${Math.round(x * 100)}%`;
+    const head = `🎯 Target ${usd(target)} for ${describe(p)} · ${p.asset} ${usd(price)}, rough liquidation ${usd(liq)}`;
+    if (!o.profitSide) {
+      return [
+        head,
+        `That's on the losing side of your position: reaching it moves you toward liquidation, not away.`,
+        `Chance of touching it in the next 8h ~${pc(o.touchTarget)}; your liquidation level ~${pc(o.touchLiq)}.`,
+        `I'll tell you if it trades. "target off" to clear.`,
+      ].join("\n");
+    }
+    const verdict = o.targetFirst! >= 0.5 ? "Holding: the target is more likely to come first." : "Holding: liquidation is more likely to come first. Less leverage moves it further away.";
+    return [
+      head,
+      `If you hold until one of them trades: target first ~${pc(o.targetFirst!)}, liquidation first ~${pc(1 - o.targetFirst!)}.`,
+      `In the next 8h: touch the target ~${pc(o.touchTarget)} · touch liquidation ~${pc(o.touchLiq)}.`,
+      verdict,
+      `At the target: ${signed(gain(p, target))} from entry, about ${signed(gain(p, target) * p.leverage!, 1)} on margin before fees.`,
+      `Rough: recent volatility, no drift, no fees or funding. That's the no-edge baseline; whether a liquidation cluster pulls price there is untested. I'll message you when the target trades. "target off" to clear.`,
+    ].join("\n");
   }
 
   private logResult(r: TimedResult): void {
@@ -436,6 +518,14 @@ export class PositionBook {
     }
     if (/^\/?(gauge|gauges|survival)\??$/i.test(text.trim())) return this.gaugeReport(sentAt);
     if (/^\/?(record|my record|results|my results|scoreboard)$/.test(t)) return formatTimedRecord(this.timedResults());
+    const tg = /^\/?(?:target|reach|picker)\s+(?:(btc|eth|sol|bnb|xrp|doge)\s+)?\$?(\d[\d,]*(?:\.\d+)?)(k?)$/.exec(t);
+    if (tg !== null) return this.setTarget(tg[1]?.toUpperCase() ?? null, Number(tg[2]!.replace(/,/g, "")) * (tg[3] === "k" ? 1000 : 1));
+    if (/^\/?(?:target|reach|picker)\s+(?:off|clear|none)$/.test(t)) {
+      const had = this.open.filter((p) => p.target !== undefined);
+      this.open = this.open.map((p) => ({ ...p, target: undefined, targetTold: undefined }));
+      this.save();
+      return had.length === 0 ? "No target set." : "🎯 Target cleared.";
+    }
     const paper = /\bpaper\b/i.test(text);
     const m = parsePosition(paper ? text.replace(/\bpaper\b/gi, " ") : text);
     if (m === null) return null;

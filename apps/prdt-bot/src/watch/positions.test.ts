@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parsePosition, checkPosition, roughLiq, PositionBook, pathGrade, type Position } from "./positions.js";
+import { parsePosition, checkPosition, roughLiq, PositionBook, pathGrade, targetOdds, type Position } from "./positions.js";
 import { FadeWatcher, fadeWatchConfigFromEnv } from "./fadeWatch.js";
 import { TelegramInbox } from "./fadeReplies.js";
 import { AlertDispatcher } from "../alerts.js";
@@ -288,5 +288,38 @@ describe("timed plays: leverage open or not, and how they won", () => {
     expect(rec).toMatch(/30 min or less\s*: 1 of 1 won/);
     expect(rec).toMatch(/2h or more\s*: none yet/);
     expect(readFileSync(join(dir, "position-results.jsonl"), "utf8").trim().split("\n")).toHaveLength(2);
+  });
+});
+
+describe("target for a leverage position", () => {
+  it("odds: nearer target comes first more often; losing-side target flagged", () => {
+    const near = targetOdds({ side: "LONG", price: 100_000, liq: 97_500, target: 100_500, sigmaPerMin: 0.0005 });
+    expect(near.profitSide).toBe(true);
+    expect(near.targetFirst!).toBeCloseTo(Math.log(100_000 / 97_500) / (Math.log(100_000 / 97_500) + Math.log(100_500 / 100_000)), 6);
+    expect(near.targetFirst!).toBeGreaterThan(0.8);
+    expect(near.touchTarget).toBeGreaterThan(near.touchLiq);
+    const wrong = targetOdds({ side: "LONG", price: 100_000, liq: 97_500, target: 99_000, sigmaPerMin: 0.0005 });
+    expect([wrong.profitSide, wrong.targetFirst]).toEqual([false, null]);
+  });
+
+  it("sets a target, replies with odds, and pings once when it trades", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "postarget-"));
+    let px = 100_000;
+    let t = T0;
+    const series = (limit: number) => Array.from({ length: limit }, (_, i) => ({ openTime: t - (limit - i) * MIN, open: px, high: px * 1.0003, low: px * 0.9997, close: px * (1 + (i % 2 ? 0.0002 : -0.0002)), volume: 1, closeTime: t - (limit - i - 1) * MIN - 1 }));
+    const book = new PositionBook(join(dir, "positions.json"), async (_s, limit) => series(limit));
+    expect(await book.handle("target 100500", 1, t)).toContain("No open leverage position");
+    await book.handle("btc 40x long @ 100000", 2, t);
+    const r = (await book.handle("target 100500", 3, t))!;
+    expect(r).toMatch(/target first ~\d+%, liquidation first ~\d+%/);
+    expect(r).toContain("untested");
+    t += 2 * MIN;
+    expect((await book.check(t)).map((m) => m.text).join()).not.toContain("🎯");
+    px = 100_600;
+    t += 2 * MIN;
+    expect((await book.check(t)).map((m) => m.text).join()).toContain("🎯");
+    t += 2 * MIN;
+    expect((await book.check(t)).map((m) => m.text).join()).not.toContain("🎯");
+    expect(await book.handle("target off", 4, t)).toContain("cleared");
   });
 });
