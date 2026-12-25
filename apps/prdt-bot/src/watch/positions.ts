@@ -7,6 +7,7 @@
 //   "gauge"                              how past survival gauges held up
 //   "commands" or /help                  this list, with examples
 //   "silent" / "loud"                    mute / unmute gauges and cover-bet ideas
+//   "liq 47120" / "liq rough"            your exchange's exact liquidation price, used by everything
 //   "target 48900" / "target off"        aim a leverage position: target-vs-liquidation odds, ping when it trades
 //   "record"                             timed plays split by leverage open / not, real / paper
 //   "paper btc up 30m"                   a timed play you didn't place (placebo)
@@ -94,6 +95,8 @@ export interface Position {
   side: PosSide;
   leverage: number | null;
   entry: number;
+  /** Your exchange's exact liquidation price ("liq 47120"); replaces the rough one everywhere. */
+  liq?: number;
   openedAt: number;
   /** Timed play: when it ends. */
   endsAt: number | null;
@@ -230,9 +233,11 @@ const usd = (x: number): string => x.toLocaleString("en-US", { maximumFractionDi
 const signed = (x: number, dp = 2): string => `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toFixed(dp)}%`;
 const hhmm = (t: number): string => new Date(t).toISOString().slice(11, 16);
 
-/** Rough liquidation level: the whole margin gone, before fees and maintenance margin. */
-export const roughLiq = (p: Pick<Position, "side" | "entry" | "leverage">): number | null =>
-  p.leverage === null || p.leverage <= 1 ? null : p.side === "LONG" ? p.entry * (1 - 1 / p.leverage) : p.entry * (1 + 1 / p.leverage);
+/** Liquidation level: your exchange's exact one if you sent it ("liq 47120"), else rough (whole margin gone, before fees and maintenance margin). */
+export const roughLiq = (p: Pick<Position, "side" | "entry" | "leverage"> & { liq?: number }): number | null =>
+  p.leverage === null ? null : p.liq !== undefined ? p.liq : p.leverage <= 1 ? null : p.side === "LONG" ? p.entry * (1 - 1 / p.leverage) : p.entry * (1 + 1 / p.leverage);
+/** "rough liquidation" or "liquidation (exchange)", for messages. */
+const liqName = (p: { liq?: number }): string => (p.liq !== undefined ? "liquidation (your exchange's)" : "rough liquidation");
 
 export const describe = (p: Position): string =>
   p.leverage !== null ? `${p.asset} ${p.side} ${p.leverage}x from ${usd(p.entry)}` : `${p.asset} ${p.side === "LONG" ? "UP" : "DOWN"} from ${usd(p.entry)}`;
@@ -279,7 +284,7 @@ export function checkPosition(
     const worst = p.side === "LONG" ? Math.min(...fresh.map((c) => c.low)) : Math.max(...fresh.map((c) => c.high));
     const used = (worst - p.entry) / (liq - p.entry);
     if (used >= 1) {
-      return { messages: [`🛑 ${describe(p)}: price traded through the rough liquidation level (${usd(liq)}). Check the position on your exchange. I've stopped following it.`], done: true, next };
+      return { messages: [`🛑 ${describe(p)}: price traded through the ${liqName(p)} level (${usd(liq)}). Check the position on your exchange. I've stopped following it.`], done: true, next };
     }
     // Backed off a level by 10 points since the last check (e.g. closed under 40% after the 50%
     // warning): that warning, and any above it, can fire again if price heads back toward liquidation.
@@ -295,7 +300,7 @@ export function checkPosition(
     if (stage !== null && rank[stage] > highest) {
       next.told.push(stage);
       messages.push(
-        `⚠️ ${describe(p)}: price reached ${usd(worst)}, ${(used * 100).toFixed(0)}% of the way to rough liquidation (${usd(liq)}). The real level is closer because of fees and margin.` +
+        `⚠️ ${describe(p)}: price reached ${usd(worst)}, ${(used * 100).toFixed(0)}% of the way to ${liqName(p)} (${usd(liq)}).${p.liq !== undefined ? "" : ' The real level is closer because of fees and margin: send "liq 47120" with your exchange\'s number.'}` +
           (high && opts.suggestCover === true ? `\n${coverHint(p, last!.close, liq)}` : "")
       );
     }
@@ -373,6 +378,7 @@ export const OWNER_COMMANDS = [
   "Look:",
   "  positions   what's open",
   "  gauge   how past survival gauges held up",
+  "  liq 47120   your exchange's exact liquidation price for the open leverage position (\"liq rough\" undoes)",
   "  target 48900   aim a leverage position at a price: odds of reaching it before liquidation, and a message when it trades (\"target off\" clears)",
   "  record   your timed plays: with vs without a leverage position open, and how they won (smooth, bumpy, gave it back, never ahead)",
   "  paper btc up 30m   log a bet you DON'T place: scored the same, kept apart in your record",
@@ -409,6 +415,30 @@ export class PositionBook {
     }
   }
 
+  /** "liq 47120": your exchange's exact liquidation price for the open leverage position. */
+  private async setLiq(asset: string | null, liq: number): Promise<string> {
+    const mine = this.open.filter((p) => p.leverage !== null && p.endsAt === null && (asset === null || p.asset === asset));
+    if (mine.length === 0) return `No open leverage position${asset === null ? "" : ` in ${asset}`} logged. Log it first, e.g. "btc 40x long @ 48300", then "liq 47120".`;
+    if (mine.length > 1) return 'More than one open leverage position: name the coin, e.g. "liq btc 47120".';
+    const p = mine[0]!;
+    const wrongSide = p.side === "LONG" ? liq >= p.entry : liq <= p.entry;
+    if (wrongSide) return `A ${p.side} from ${usd(p.entry)} liquidates ${p.side === "LONG" ? "below" : "above"} the entry. ${usd(liq)} is on the wrong side: check the number.`;
+    if (Math.abs(liq / p.entry - 1) > 0.9) return `${usd(liq)} is too far from the entry (${usd(p.entry)}) to be right: check the number.`;
+    const rough = roughLiq({ ...p, liq: undefined });
+    const px = await this.price(p.asset);
+    // Re-arm the warnings against the new level, keeping only those already past on it.
+    let told = p.told;
+    if (px !== null) {
+      const used = (px - p.entry) / (liq - p.entry);
+      told = told.filter((t) => used >= ({ fifth: 0.2, half: 0.5, near: 0.8 } as Record<string, number>)[t]!);
+    }
+    this.open = this.open.map((x) => (x === p ? { ...x, liq, told } : x));
+    this.save();
+    const away = px === null ? "" : ` ${p.asset} is ${usd(px)}, ${(Math.abs(liq / px - 1) * 100).toFixed(2)}% away.`;
+    const diff = rough === null ? "" : ` The rough estimate was ${usd(rough)}, so the real one is ${usd(Math.abs(liq - rough))} ${Math.abs(liq - p.entry) < Math.abs(rough - p.entry) ? "closer" : "further"}.`;
+    return `📍 Liquidation for ${describe(p)} set to ${usd(liq)} (your exchange's number).${diff}${away}\nWarnings, survival gauges and targets now use it. "liq rough" goes back to the estimate; changing leverage clears it.`;
+  }
+
   /** "target 48900": set a target on the open leverage position and say how holding toward it looks. */
   private async setTarget(asset: string | null, target: number): Promise<string> {
     const mine = this.open.filter((p) => p.leverage !== null && p.endsAt === null && (asset === null || p.asset === asset));
@@ -430,7 +460,7 @@ export class PositionBook {
     this.open = this.open.map((x) => (x === p ? { ...x, target, targetTold: false } : x));
     this.save();
     const pc = (x: number): string => `${Math.round(x * 100)}%`;
-    const head = `🎯 Target ${usd(target)} for ${describe(p)} · ${p.asset} ${usd(price)}, rough liquidation ${usd(liq)}`;
+    const head = `🎯 Target ${usd(target)} for ${describe(p)} · ${p.asset} ${usd(price)}, ${liqName(p)} ${usd(liq)}`;
     if (!o.profitSide) {
       return [
         head,
@@ -518,6 +548,14 @@ export class PositionBook {
     }
     if (/^\/?(gauge|gauges|survival)\??$/i.test(text.trim())) return this.gaugeReport(sentAt);
     if (/^\/?(record|my record|results|my results|scoreboard)$/.test(t)) return formatTimedRecord(this.timedResults());
+    const lq = /^\/?(?:liq|liquidation|liq price)\s+(?:(btc|eth|sol|bnb|xrp|doge)\s+)?(?:at\s+|@\s*)?\$?(\d[\d,]*(?:\.\d+)?)(k?)$/.exec(t);
+    if (lq !== null) return this.setLiq(lq[1]?.toUpperCase() ?? null, Number(lq[2]!.replace(/,/g, "")) * (lq[3] === "k" ? 1000 : 1));
+    if (/^\/?(?:liq|liquidation)\s+(?:off|clear|rough|reset)$/.test(t)) {
+      const had = this.open.some((p) => p.liq !== undefined);
+      this.open = this.open.map((p) => ({ ...p, liq: undefined }));
+      this.save();
+      return had ? "Back to the rough liquidation level." : "No exchange liquidation level was set.";
+    }
     const tg = /^\/?(?:target|reach|picker)\s+(?:(btc|eth|sol|bnb|xrp|doge)\s+)?\$?(\d[\d,]*(?:\.\d+)?)(k?)$/.exec(t);
     if (tg !== null) return this.setTarget(tg[1]?.toUpperCase() ?? null, Number(tg[2]!.replace(/,/g, "")) * (tg[3] === "k" ? 1000 : 1));
     if (/^\/?(?:target|reach|picker)\s+(?:off|clear|none)$/.test(t)) {
@@ -554,14 +592,14 @@ export class PositionBook {
       const p = mine[0]!;
       const was = p.leverage!;
       // Less leverage (more margin) moves the rough liquidation further away: warn afresh against the new level.
-      const next: Position = { ...p, leverage: m.leverage, told: [] };
+      const next: Position = { ...p, leverage: m.leverage, liq: undefined, told: [] };
       this.open = this.open.map((x) => (x === p ? next : x));
       this.save();
       const liq = roughLiq(next);
       const px = await this.price(p.asset);
       const verb = m.leverage < was ? "Reduced" : m.leverage > was ? "Raised" : "Kept";
       const parts = [`🔧 ${verb}: ${p.asset} ${p.side} ${was}x → ${m.leverage}x, entry ${usd(p.entry)}.`];
-      if (liq !== null) parts.push(`Rough liquidation now ${usd(liq)} (a ${(100 / m.leverage).toFixed(1)}% move from entry)${px === null ? "" : `; ${p.asset} is ${usd(px)}`}. The real level depends on your exchange's margin and fees. I'll warn you again at ${m.leverage >= COVER_MIN_LEVERAGE ? "20%, " : ""}halfway and at 80%.`);
+      if (liq !== null) parts.push(`Rough liquidation now ${usd(liq)} (a ${(100 / m.leverage).toFixed(1)}% move from entry)${px === null ? "" : `; ${p.asset} is ${usd(px)}`}. The real level depends on your exchange's margin and fees: send "liq 47120" with its new number. I'll warn you again at ${m.leverage >= COVER_MIN_LEVERAGE ? "20%, " : ""}halfway and at 80%.`);
       return parts.join("\n");
     }
     const entry = m.entry ?? (await this.price(m.asset));
@@ -619,7 +657,7 @@ export class PositionBook {
     const pct = Math.round(g.survival * 100);
     const meter = "█".repeat(Math.round(pct / 10)) + "░".repeat(10 - Math.round(pct / 10));
     return (
-      `🧭 Survival gauge · ${describe(p)} · ${p.asset} ${usd(price)}, rough liquidation ${usd(liq)} (${(g.distance * 100).toFixed(2)}% away)\n` +
+      `🧭 Survival gauge · ${describe(p)} · ${p.asset} ${usd(price)}, ${liqName(p)} ${usd(liq)} (${(g.distance * 100).toFixed(2)}% away)\n` +
       `${meter} ~${pct}% chance it isn't reached before ${hhmm(g.until)} UTC (${SESSION_NAME[g.session]} at ${hhmm(g.sessionAt)} UTC, plus its first hour).\n` +
       `Rough: recent volatility, ×1.4 for the open's first hour, no fees or funding. It tends to be optimistic in fast markets. Send "gauge" to see how past readings held up.`
     );
