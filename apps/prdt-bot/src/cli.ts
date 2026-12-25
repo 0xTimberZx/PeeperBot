@@ -1839,7 +1839,7 @@ async function cmdPancakeBursts(flags: Map<string, string>): Promise<void> {
  *   speedspam --watch [--every 60] [--minutes N]   poll and alert (console, plus Telegram/Discord if set in .env)
  *   speedspam --test             send one sample alert
  *   speedspam --history          how BTC moved after past events (needs the speedbursts cache)
- * Options: [--asset BTC] [--window 120] [--min-bets 3]
+ * Options: [--asset BTC] [--window 120] [--min-bets 2]
  * History only: [--bands "1/4-1/3,<1/4"] win-rate bands ("lo-hi" inclusive, "<hi" under) · [--control N] N random no-event times
  *   [--short-runs] score the live default rule, each short-run scoreboard on its own (exactly 0/3, 1/3, 0/4, 1/4)
  *   and the old 5+ band 1/4–1/3, with alerts per day (ignores --bands)
@@ -1924,7 +1924,7 @@ async function cmdSpeedSpam(flags: Map<string, string>): Promise<void> {
   if (flags.get("test") === "true") {
     await buildDispatcher(cfg).dispatch({
       symbol: `${asset}USDT`, timeframeMin: 0, direction: "NONE", confidence: 0, entryPrice: 0,
-      reason: `✅ TEST: the Speed Markets tracker is on. You'll get a message when one trader keeps betting one side of ${asset} and is losing: 0 or 1 won of 3–4 bets, or 1/4 to 1/3 of 5 or more. For 2 hours after that you'll also hear when the move fades and when it is fully back. Nothing is being called now.`,
+      reason: `✅ TEST: the Speed Markets tracker is on. You'll get a message when one trader keeps betting one side of ${asset} and is losing: 0 of 2, 0 or 1 of 3–4, or 1/4 to 1/3 of 5 or more; and earlier, when 3+ of their bets are still running and all behind. For 2 hours after that you'll also hear when the move fades and when it is fully back. Nothing is being called now.`,
       strategy: "speed-spam", live: false, ts: Date.now(), kind: "info",
     });
     return;

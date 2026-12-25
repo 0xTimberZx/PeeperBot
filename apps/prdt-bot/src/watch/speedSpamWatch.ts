@@ -13,8 +13,8 @@ import type { AlertDispatcher } from "../alerts.js";
 import { fetchHistory, type Candle } from "../feed/binance.js";
 import { isShort, type ScoredBet } from "../analysis/speedBursts.js";
 import {
-  DEFAULT_FOLLOW_PARAMS, DEFAULT_SPAM_PARAMS, followSteps, formatFollow, formatSpamEvent, spamEvents,
-  type FollowParams, type FollowStage, type SpamEvent, type SpamParams,
+  DEFAULT_FOLLOW_PARAMS, DEFAULT_SPAM_PARAMS, followSteps, formatFollow, formatSpamEvent, runningLosers, spamEvents,
+  type FollowParams, type FollowStage, type LiveBet, type SpamEvent, type SpamParams,
 } from "../analysis/speedSpam.js";
 import { fetchRecentBets, fillCollateral, isStableBet, type SpeedBet, type SpeedCache } from "../feed/speedMarkets.js";
 
@@ -62,6 +62,8 @@ export class SpeedSpamWatcher {
   private follows: Follow[] = [];
   private cache: SpeedCache | null = null;
   private readonly scored = new Map<string, boolean>();
+  /** OKX price when each bet was placed, for judging bets still running. */
+  private readonly entryPx = new Map<string, number>();
   /** Wallet → anonymous key, and when each key+side last alerted. In memory only, never written out. */
   private readonly keys = new Map<string, number>();
   private readonly alertedAt = new Map<string, number>();
@@ -93,7 +95,7 @@ export class SpeedSpamWatcher {
   }
 
   /** Settled short USDC/USDT bets of the lookback, scored, and the events in them. */
-  async look(now = Date.now()): Promise<{ bets: ScoredBet[]; events: SpamEvent[] }> {
+  async look(now = Date.now()): Promise<{ bets: ScoredBet[]; events: SpamEvent[]; running: SpamEvent[] }> {
     // Two windows back: the state before the current one decides what is new.
     this.cache = await this.recent(this.cache, now - 2 * this.params.windowMs - 15 * 60_000);
     const mine = this.cache.bets.filter((b) => b.asset === this.asset && isShort({ ...b, wallet: 0 }));
@@ -106,29 +108,53 @@ export class SpeedSpamWatcher {
       const wallet = this.keys.get(b.wallet) ?? this.keys.set(b.wallet, this.keys.size).get(b.wallet)!;
       bets.push({ createdAt: b.createdAt, strikeTime: b.strikeTime, strikePrice: b.strikePrice, direction: b.direction, wallet, lost: b.strikeTime <= now ? lost : null });
     }
-    return { bets, events: spamEvents(bets, this.params) };
+    // Bets still running: ahead or behind by the live price (OKX now vs OKX when placed).
+    const live: LiveBet[] = [];
+    const open = mine.filter((b) => isStableBet(b) && b.strikeTime > now && b.createdAt <= now);
+    const pxNow = open.length > 0 ? await this.price(this.asset, now - 3000).catch(() => null) : null;
+    for (const b of mine.filter(isStableBet)) {
+      const wallet = this.keys.get(b.wallet)!;
+      let state: LiveBet["state"] = "unknown";
+      if (b.strikeTime <= now) {
+        const l = this.scored.get(b.market);
+        state = l === undefined ? "unknown" : l ? "lost" : "won";
+      } else if (b.createdAt <= now && pxNow !== null) {
+        let from = this.entryPx.get(b.market);
+        if (from === undefined) {
+          const px = await this.price(b.asset, b.createdAt - 2000).catch(() => null);
+          if (px !== null) this.entryPx.set(b.market, (from = px));
+        }
+        if (from !== undefined) state = (b.direction === "UP" ? pxNow > from : pxNow < from) ? "winning" : "losing";
+      }
+      live.push({ wallet, direction: b.direction, createdAt: b.createdAt, strikeTime: b.strikeTime, state });
+    }
+    return { bets, events: spamEvents(bets, this.params), running: runningLosers(live, now, this.params) };
   }
 
   /** One poll. Returns the events alerted. */
   async scan(now = Date.now()): Promise<SpamEvent[]> {
-    const { events } = await this.look(now);
-    // A late on-chain result can shift an event's time; one alert per wallet and side per window regardless.
-    const fresh = events.filter(
+    const { events, running } = await this.look(now);
+    // A late on-chain result can shift an event's time; one alert per wallet and side per window regardless,
+    // whether it was caught while running ("losing right now") or once settled.
+    const fresh = [...running, ...events].filter(
       (e) =>
         now - e.time <= this.freshMs &&
         !this.sent.includes(`${e.side}:${e.time}`) &&
         now - (this.alertedAt.get(`${e.wallet}:${e.side}`) ?? -Infinity) >= this.params.windowMs
     );
+    const alerted: SpamEvent[] = [];
     for (const e of fresh) {
+      if (now - (this.alertedAt.get(`${e.wallet}:${e.side}`) ?? -Infinity) < this.params.windowMs) continue; // both kinds in one poll
+      alerted.push(e);
       await this.send(formatSpamEvent(this.asset, e, this.params), now);
       this.alertedAt.set(`${e.wallet}:${e.side}`, now);
       this.sent = [...this.sent, `${e.side}:${e.time}`].slice(-200);
       // One follow-up per side at a time, so two traders in the same move don't double the messages.
       if (!this.follows.some((f) => f.side === e.side)) this.follows.push({ side: e.side, time: e.time, since: e.since, told: [] });
     }
-    if (fresh.length > 0) this.save();
+    if (alerted.length > 0) this.save();
     await this.followUp(now);
-    return fresh;
+    return alerted;
   }
 
   /** Tell each new step of the moves being followed; drop the finished ones. */
