@@ -1838,6 +1838,7 @@ async function cmdPancakeBursts(flags: Map<string, string>): Promise<void> {
  *   speedspam                    what is happening now (prints, sends nothing)
  *   speedspam --watch [--every 60] [--minutes N]   poll and alert (console, plus Telegram/Discord if set in .env)
  *   speedspam --test             send one sample alert
+ *   (the watcher also paper-trades every alert, with and against the wallet, 30m: a dry-run bot, record weekly)
  *   speedspam --history          how BTC moved after past events (needs the speedbursts cache)
  * Options: [--asset BTC] [--window 120] [--min-bets 2]
  * History only: [--bands "1/4-1/3,<1/4"] win-rate bands ("lo-hi" inclusive, "<hi" under) · [--control N] N random no-event times
@@ -1943,6 +1944,7 @@ async function cmdSpeedSpam(flags: Map<string, string>): Promise<void> {
     const now = events.filter((e) => e.time > since);
     if (now.length === 0) console.log("nobody is spamming one side (0–1 won of 3–4, or 1/4–1/3 of 5+)");
     for (const e of now) console.log(`${new Date(e.time).toISOString().slice(11, 16)} UTC · one wallet betting ${e.side}: won ${e.wins} of ${e.bets}`);
+    console.log(watcher.paperRecord());
     return;
   }
   const every = Math.max(20, Number(flags.get("every") ?? 60)) * 1000;
@@ -1955,6 +1957,7 @@ async function cmdSpeedSpam(flags: Map<string, string>): Promise<void> {
       const sent = await watcher.scan();
       lastOk = Date.now();
       if (sent.length > 0 || polls++ % 30 === 0) console.log(`[speedspam] ${new Date().toISOString().slice(11, 16)} UTC ok · ${sent.length} alert(s)`);
+      if (polls % 180 === 1) console.log(watcher.paperRecord());
     } catch (err) {
       console.error(`[speedspam] poll failed: ${(err as Error).message}`);
       // Blind for 15 minutes: exit with an error so the outage shows, rather than sit silent.

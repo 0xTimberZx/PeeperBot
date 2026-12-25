@@ -16,6 +16,7 @@ import {
   DEFAULT_FOLLOW_PARAMS, DEFAULT_SPAM_PARAMS, followSteps, formatFollow, formatSpamEvent, runningLosers, spamEvents,
   type FollowParams, type FollowStage, type LiveBet, type SpamEvent, type SpamParams,
 } from "../analysis/speedSpam.js";
+import { formatPaper, paperBets, settlePaper, weekOf, type PaperBet } from "../analysis/speedPaper.js";
 import { fetchRecentBets, fillCollateral, isStableBet, type SpeedBet, type SpeedCache } from "../feed/speedMarkets.js";
 
 /** Price at the start of second t (ms) or null if unavailable. */
@@ -69,6 +70,9 @@ export class SpeedSpamWatcher {
   private readonly alertedAt = new Map<string, number>();
   /** Events already alerted: side + settle time (no wallet stored). */
   private sent: string[] = [];
+  /** Dry-run bot: paper bets on every alert (sides and times only, no wallets). */
+  private paper: PaperBet[] = [];
+  private paperWeek = 0;
 
   constructor(
     private readonly asset: string,
@@ -85,9 +89,11 @@ export class SpeedSpamWatcher {
   ) {
     try {
       if (statePath !== null) {
-        const st = JSON.parse(readFileSync(statePath, "utf8")) as { sent?: string[]; follows?: Follow[] };
+        const st = JSON.parse(readFileSync(statePath, "utf8")) as { sent?: string[]; follows?: Follow[]; paper?: PaperBet[]; paperWeek?: number };
         this.sent = st.sent ?? [];
         this.follows = st.follows ?? [];
+        this.paper = st.paper ?? [];
+        this.paperWeek = st.paperWeek ?? 0;
       }
     } catch {
       // first run
@@ -149,11 +155,15 @@ export class SpeedSpamWatcher {
       await this.send(formatSpamEvent(this.asset, e, this.params), now);
       this.alertedAt.set(`${e.wallet}:${e.side}`, now);
       this.sent = [...this.sent, `${e.side}:${e.time}`].slice(-200);
+      // Dry run: paper-trade it now, at the price as the alert goes out.
+      const entry = await this.price(this.asset, now - 2000).catch(() => null);
+      if (entry !== null) this.paper = [...this.paper, ...paperBets({ asset: this.asset, side: e.side, trigger: e.running !== undefined ? "running" : "settled", at: now, entry })].slice(-4000);
       // One follow-up per side at a time, so two traders in the same move don't double the messages.
       if (!this.follows.some((f) => f.side === e.side)) this.follows.push({ side: e.side, time: e.time, since: e.since, told: [] });
     }
     if (alerted.length > 0) this.save();
     await this.followUp(now);
+    await this.settlePaper(now);
     return alerted;
   }
 
@@ -172,6 +182,45 @@ export class SpeedSpamWatcher {
     }
   }
 
+  /** Paper bets so far (for the record and tests). */
+  get paperBook(): readonly PaperBet[] {
+    return this.paper;
+  }
+
+  /** Settle due paper bets on the OKX price at expiry; send the record once a week (Sunday from 18:00 UTC). */
+  private async settlePaper(now: number): Promise<void> {
+    let changed = false;
+    const next: PaperBet[] = [];
+    for (const b of this.paper) {
+      if (b.won === undefined && b.expiry + 3000 <= now) {
+        const exit = await this.price(b.asset, b.expiry).catch(() => null);
+        if (exit !== null) {
+          next.push(settlePaper(b, exit));
+          changed = true;
+          continue;
+        }
+        // No price hours later: drop it rather than guess.
+        if (now - b.expiry > 6 * 3600_000) {
+          changed = true;
+          continue;
+        }
+      }
+      next.push(b);
+    }
+    this.paper = next;
+    const d = new Date(now);
+    if (this.paper.length > 0 && d.getUTCDay() === 0 && d.getUTCHours() >= 18 && this.paperWeek !== weekOf(now)) {
+      this.paperWeek = weekOf(now);
+      changed = true;
+      await this.send(formatPaper(this.asset, this.paper), now);
+    }
+    if (changed) this.save();
+  }
+
+  paperRecord(): string {
+    return formatPaper(this.asset, this.paper);
+  }
+
   private async send(reason: string, ts: number): Promise<void> {
     await this.dispatcher.dispatch({ symbol: `${this.asset}USDT`, timeframeMin: 0, direction: "NONE", confidence: 0, entryPrice: 0, reason, strategy: "speed-spam", live: false, ts, kind: "info" });
   }
@@ -179,6 +228,6 @@ export class SpeedSpamWatcher {
   private save(): void {
     if (this.statePath === null) return;
     mkdirSync(dirname(this.statePath), { recursive: true });
-    writeFileSync(this.statePath, JSON.stringify({ sent: this.sent, follows: this.follows }));
+    writeFileSync(this.statePath, JSON.stringify({ sent: this.sent, follows: this.follows, paper: this.paper, paperWeek: this.paperWeek }));
   }
 }
