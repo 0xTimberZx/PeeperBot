@@ -13,7 +13,7 @@ import { AlertDispatcher, type Alert } from "../alerts.js";
 import { fetchKlines, type Interval } from "../feed/binance.js";
 import { topVolumeNodes } from "../analysis/entryAutopsy.js";
 import { FileTweetSource } from "./fileTweetSource.js";
-import { ThirdPartyTweetSource } from "./thirdPartyTweetSource.js";
+import { ThirdPartyTweetSource, TweetSourceDiscontinuedError } from "./thirdPartyTweetSource.js";
 import { TweetSourceUnavailableError, type TweetSource } from "./tweetSource.js";
 import { parseLevels, readLevels } from "./parseLevels.js";
 import { FollowJournal, type FollowedCall } from "./followJournal.js";
@@ -346,6 +346,10 @@ export class TraderFollowWatcher {
       try {
         await this.tick(Date.now());
       } catch (err) {
+        if (err instanceof TweetSourceDiscontinuedError) {
+          this.stop();
+          throw err;
+        }
         console.error("[follow] tick failed:", (err as Error).message);
       }
       await sleep(this.cfg.pollSeconds * 1000, () => this.running);

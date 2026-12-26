@@ -14,6 +14,8 @@
 
 import { TweetSourceUnavailableError, type Tweet, type TweetQuery, type TweetSource } from "./tweetSource.js";
 
+export class TweetSourceDiscontinuedError extends Error {}
+
 export interface ThirdPartyConfig {
   /** Provider root, e.g. https://api.twitterapi.io */
   baseUrl: string;
@@ -91,6 +93,14 @@ export class ThirdPartyTweetSource implements TweetSource {
       // should stop the operator rather than be retried forever in silence.
       if (res.status === 429 || res.status >= 500) {
         throw new TweetSourceUnavailableError(`${this.name} HTTP ${res.status} ${res.statusText}`);
+      }
+      if (res.status === 410) {
+        const error = await res.json().catch(() => null);
+        if (error?.code === "service_discontinued") {
+          throw new TweetSourceDiscontinuedError(
+            `${this.name} discontinued service (HTTP 410). Configure another reader or use XSOURCE=file.`
+          );
+        }
       }
       if (!res.ok) {
         throw new Error(`${this.name} HTTP ${res.status} ${res.statusText} — check XAPI_KEY / XAPI_PATH`);
